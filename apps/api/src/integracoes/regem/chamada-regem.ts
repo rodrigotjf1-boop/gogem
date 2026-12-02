@@ -24,6 +24,13 @@ import type {
  * salvo ou o "Testar conexão" passar. Para o totem a venda é "indisponível agora": ela espera na
  * fila e é reenviada (nada se perde). 429: espera o `Retry-After` antes de chamar de novo.
  *
+ * Pela LIGAÇÃO do clique a recusa marcada se confere de novo sozinha, uma chamada a cada
+ * `REVER_RECUSA_DA_LIGACAO_MS` (ERR-052): o 401 do Regem pode ser passageiro do lado dele (logo
+ * depois de subir, sem as chaves do DMS ID ainda carregadas), e o GoGeM já tinha pedido um token
+ * novo antes de marcar. Uma recusa de segundos travou a ligação por 4 dias até alguém clicar em
+ * "Testar conexão" — e travaria as vendas do totem do mesmo jeito. Revogar continua valendo: a
+ * ligação revogada é recusada de novo a cada conferência e a marca se renova.
+ *
  * A rede da loja não passa por aqui: o totem que fala com o servidor da loja segue como sempre
  * (o servidor da loja nem aceita o token de integração).
  */
@@ -36,6 +43,29 @@ export const FORMATO_TOKEN_INTEGRACAO = /^rgm_it_[A-Za-z0-9_-]{43}$/;
 /** Espera sem `Retry-After` legível (segundos) e o teto que o Regem pode pedir (24 h). */
 const ESPERA_PADRAO_S = 60;
 const ESPERA_MAXIMA_S = 24 * 60 * 60;
+
+/**
+ * De quanto em quanto a recusa marcada da LIGAÇÃO se confere de novo (a chamada que chegar depois do
+ * prazo): um pouco menos que a sincronização do catálogo (5 min), para a passada seguinte já
+ * conferir. Ligação revogada = uma chamada recusada a cada 5 min por loja; recusa passageira = de
+ * volta em até 5 min, sem ninguém.
+ */
+export const REVER_RECUSA_DA_LIGACAO_MS = 4 * 60_000;
+
+/**
+ * A recusa marcada já pode ser conferida de novo? Só pela ligação (o token colado segue esperando o
+ * dono, como decidido em 19/10). Data ilegível conta como antiga: melhor uma chamada a mais do que
+ * a ligação parada para sempre.
+ */
+export function recusaParaRever(
+  recusa: CredencialRecusada,
+  via: ViaDaCredencial,
+  agora: number = Date.now(),
+): boolean {
+  if (via !== 'ligacao') return false;
+  const em = Date.parse(recusa.em);
+  return !Number.isFinite(em) || agora - em >= REVER_RECUSA_DA_LIGACAO_MS;
+}
 
 /**
  * Os cabeçalhos da chamada: pela LIGAÇÃO (Hub DMS F6), o token do DMS ID do GoGeM + `DMS-Ligacao`;
@@ -233,7 +263,8 @@ export interface PedidoAoRegem {
  *  • `Error` com a causa real da rede (sem URL de query, sem cabeçalho).
  */
 export async function chamarRegem(
-  resolver: Pick<RegemConfigResolver, 'marcarCredencialRecusada'>,
+  resolver: Pick<RegemConfigResolver, 'marcarCredencialRecusada'> &
+    Partial<Pick<RegemConfigResolver, 'esquecerCredencialRecusada'>>,
   cfg: RegemConfig,
   p: PedidoAoRegem,
 ): Promise<Response> {
@@ -241,7 +272,14 @@ export async function chamarRegem(
   // "novas": a recusa delas fica marcada e segura as chamadas; o `X-Sync-Token` não tem isso.
   const via: ViaDaCredencial = cfg.ligacao ? 'ligacao' : 'token';
   const comTokenNovo = Boolean(cfg.tokenIntegracao || cfg.ligacao);
-  if (comTokenNovo && cfg.credencialRecusada && !p.ignorarRecusa) {
+  // A recusa da ligação que já pode ser conferida de novo deixa ESTA chamada ir (ERR-052).
+  const revendo = Boolean(
+    comTokenNovo &&
+    cfg.credencialRecusada &&
+    !p.ignorarRecusa &&
+    recusaParaRever(cfg.credencialRecusada, via),
+  );
+  if (comTokenNovo && cfg.credencialRecusada && !p.ignorarRecusa && !revendo) {
     throw new RegemCredencialRecusadaError(
       cfg.credencialRecusada.status,
       cfg.credencialRecusada.detalhe,
@@ -316,6 +354,22 @@ export async function chamarRegem(
       );
     }
     throw new RegemCredencialRecusadaError(res.status, detalhe, via);
+  }
+
+  // A conferência de novo passou pela credencial (qualquer resposta que não é recusa nem falha do
+  // Regem): a marca sai e as chamadas seguintes voltam ao normal. 5xx não prova nada — a marca fica
+  // e a próxima chamada confere de novo.
+  if (revendo && cfg.credencialRecusada && res.status < 500) {
+    logger.log(
+      `O Regem voltou a aceitar a ligação (${p.rotulo}): a recusa marcada saiu.`,
+    );
+    try {
+      await resolver.esquecerCredencialRecusada?.(cfg, cfg.credencialRecusada);
+    } catch (err) {
+      logger.error(
+        `Não foi possível tirar a recusa marcada: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   return res;

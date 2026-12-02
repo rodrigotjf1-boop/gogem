@@ -142,6 +142,35 @@ export class RegemConfigResolver {
       },
     });
   }
+
+  /**
+   * O Regem voltou a aceitar a ligação na conferência automática (ERR-052): a marca sai do "último
+   * teste" — só se ainda for a MESMA recusa (outra marcada no meio fica).
+   */
+  async esquecerCredencialRecusada(
+    cfg: RegemConfig,
+    recusa: CredencialRecusada,
+  ): Promise<void> {
+    if (!cfg.integracaoId) return;
+    const agora = new Date().toISOString();
+    await this.prisma.integracao.updateMany({
+      where: {
+        id: cfg.integracaoId,
+        ultimoTeste: {
+          path: ['credencialRecusada', 'em'],
+          equals: recusa.em,
+        } as Prisma.JsonFilter,
+      },
+      data: {
+        ultimoTeste: {
+          ok: true,
+          detalhe:
+            'O Regem voltou a aceitar a conexão desta loja (conferido sozinho, sem precisar conectar de novo).',
+          em: agora,
+        } as unknown as Prisma.InputJsonValue,
+      },
+    });
+  }
 }
 
 /** A recusa guardada no último teste, se houver uma. */

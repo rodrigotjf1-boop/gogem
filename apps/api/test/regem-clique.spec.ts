@@ -15,6 +15,8 @@ import {
   esquecerEsperasDoRegem,
   mensagemDaRecusa,
   RegemCredencialRecusadaError,
+  recusaParaRever,
+  REVER_RECUSA_DA_LIGACAO_MS,
 } from '../src/integracoes/regem/chamada-regem';
 import { esquecerClienteDmsId } from '../src/integracoes/regem/dms-id.cliente';
 import {
@@ -281,7 +283,22 @@ describe('a chamada ao Regem pela ligação', () => {
 
   const resolver = () => ({
     marcarCredencialRecusada: vi.fn().mockResolvedValue(undefined),
+    esquecerCredencialRecusada: vi.fn().mockResolvedValue(undefined),
   });
+
+  /** Uma recusa marcada há `ms` milissegundos. */
+  const recusadaHa = (ms: number) => ({
+    status: 401,
+    detalhe: 'Token do DMS ID ausente, inválido ou vencido.',
+    em: new Date(Date.now() - ms).toISOString(),
+  });
+
+  const catalogo = {
+    caminho: '/sync/catalogo',
+    metodo: 'GET' as const,
+    prazoMs: 5000,
+    rotulo: 'catálogo',
+  };
 
   it('manda o token do DMS ID e o DMS-Ligacao, sem X-Sync-Token', async () => {
     const chamadas = servir(200);
@@ -321,11 +338,11 @@ describe('a chamada ao Regem pela ligação', () => {
     expect(r.marcarCredencialRecusada).toHaveBeenCalledTimes(1);
   });
 
-  it('a recusa já marcada segura a chamada pela ligação (sem ir à rede)', async () => {
+  it('a recusa marcada AGORA segura a chamada pela ligação (sem ir à rede)', async () => {
     const chamadas = servir(200);
     const erro = await chamarRegem(
       resolver(),
-      cfg({ credencialRecusada: { status: 401, detalhe: 'x', em: '' } }),
+      cfg({ credencialRecusada: recusadaHa(60_000) }),
       {
         caminho: '/vendas/externa-pdv',
         metodo: 'POST',
@@ -335,6 +352,78 @@ describe('a chamada ao Regem pela ligação', () => {
     ).catch((e) => e);
     expect(erro).toBeInstanceOf(RegemCredencialRecusadaError);
     expect(chamadas).toHaveLength(0);
+  });
+
+  // ERR-052: uma recusa de segundos do Regem (sem as chaves do DMS ID logo depois de subir)
+  // travou a ligação de 28/11 a 01/12 — nada voltava a chamar até alguém clicar em "Testar conexão".
+  it('a recusa antiga se confere de novo sozinha: o Regem aceita → a resposta volta e a marca sai', async () => {
+    const chamadas = servir(200);
+    const r = resolver();
+    const recusa = recusadaHa(REVER_RECUSA_DA_LIGACAO_MS + 1000);
+    const res = await chamarRegem(
+      r,
+      cfg({ credencialRecusada: recusa }),
+      catalogo,
+    );
+    expect(res.status).toBe(200);
+    const doRegem = chamadas.filter((c) => c.url.startsWith('https://regem'));
+    expect(doRegem).toHaveLength(1);
+    expect(doRegem[0]?.headers.get('dms-ligacao')).toBe(LIGACAO);
+    expect(r.esquecerCredencialRecusada).toHaveBeenCalledWith(
+      expect.objectContaining({ integracaoId: 'integ-1' }),
+      recusa,
+    );
+    expect(r.marcarCredencialRecusada).not.toHaveBeenCalled();
+  });
+
+  it('a recusa antiga que o Regem recusa de novo (revogada de verdade) é marcada de novo e segue recusada', async () => {
+    servir(401, 401);
+    const r = resolver();
+    const erro = await chamarRegem(
+      r,
+      cfg({
+        credencialRecusada: recusadaHa(REVER_RECUSA_DA_LIGACAO_MS + 1000),
+      }),
+      catalogo,
+    ).catch((e) => e);
+    expect(erro).toBeInstanceOf(RegemCredencialRecusadaError);
+    expect(r.marcarCredencialRecusada).toHaveBeenCalledTimes(1);
+    expect(r.esquecerCredencialRecusada).not.toHaveBeenCalled();
+  });
+
+  it('a conferência que dá 5xx não prova nada: a marca fica (a próxima chamada confere de novo)', async () => {
+    servir(503);
+    const r = resolver();
+    const res = await chamarRegem(
+      r,
+      cfg({
+        credencialRecusada: recusadaHa(REVER_RECUSA_DA_LIGACAO_MS + 1000),
+      }),
+      catalogo,
+    );
+    expect(res.status).toBe(503);
+    expect(r.esquecerCredencialRecusada).not.toHaveBeenCalled();
+    expect(r.marcarCredencialRecusada).not.toHaveBeenCalled();
+  });
+
+  it('recusaParaRever: só pela ligação, depois do prazo; data ilegível conta como antiga', () => {
+    const agora = Date.parse('2026-12-01T22:00:00.000Z');
+    const em = (ms: number) => ({
+      status: 401,
+      detalhe: 'x',
+      em: new Date(agora - ms).toISOString(),
+    });
+    expect(
+      recusaParaRever(em(REVER_RECUSA_DA_LIGACAO_MS - 1), 'ligacao', agora),
+    ).toBe(false);
+    expect(
+      recusaParaRever(em(REVER_RECUSA_DA_LIGACAO_MS), 'ligacao', agora),
+    ).toBe(true);
+    expect(
+      recusaParaRever({ status: 401, detalhe: 'x', em: '' }, 'ligacao', agora),
+    ).toBe(true);
+    // O token colado segue esperando o dono (decisão de 19/10), por mais antiga que seja a recusa.
+    expect(recusaParaRever(em(30 * 24 * 3600_000), 'token', agora)).toBe(false);
   });
 
   it('o texto da recusa diz o que fazer em cada via', () => {
