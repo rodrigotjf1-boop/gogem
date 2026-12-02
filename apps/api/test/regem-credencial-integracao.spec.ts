@@ -434,4 +434,26 @@ describe('o resolver guarda e devolve a recusa', () => {
     expect(data.ultimoTeste.detalhe).toContain('Emita outro token no Regem');
     expect(data.ultimoTeste).not.toBe(Prisma.DbNull);
   });
+
+  it('esquecerCredencialRecusada tira a marca só se ainda for a MESMA recusa (ERR-052)', async () => {
+    const prisma = {
+      integracao: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    };
+    const recusa = {
+      status: 401,
+      detalhe: 'Token do DMS ID ausente, inválido ou vencido.',
+      em: '2026-11-28T01:56:00.000Z',
+    };
+    await new RegemConfigResolver(
+      prisma as unknown as PrismaService,
+    ).esquecerCredencialRecusada(cfgNovo(), recusa);
+    const { where, data } = prisma.integracao.updateMany.mock.calls[0][0];
+    expect(where).toEqual({
+      id: 'integ-1',
+      ultimoTeste: { path: ['credencialRecusada', 'em'], equals: recusa.em },
+    });
+    expect(data.ultimoTeste).toMatchObject({ ok: true });
+    expect(data.ultimoTeste.credencialRecusada).toBeUndefined();
+    expect(data.ultimoTeste.detalhe).toContain('voltou a aceitar');
+  });
 });
