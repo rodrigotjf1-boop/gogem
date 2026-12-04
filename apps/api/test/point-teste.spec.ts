@@ -4,6 +4,7 @@ import {
   ConflictException,
   NotFoundException,
   ServiceUnavailableException,
+  ValidationPipe,
 } from '@nestjs/common';
 import {
   ErroOrdersPoint,
@@ -12,6 +13,10 @@ import {
   valorDaOrder,
 } from '../src/pagamentos/psp/mercadopago-point.gateway';
 import { PointTesteService } from '../src/pagamentos/point-teste.service';
+import {
+  CriarTesteDto,
+  ModoPdvDto,
+} from '../src/pagamentos/dto/teste-point.dto';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import type { PspResolver } from '../src/pagamentos/psp/psp-resolver';
 import type { AuditoriaService } from '../src/auditoria/auditoria.service';
@@ -220,6 +225,47 @@ describe('Orders API — o que sai para o Mercado Pago (doc mp-point)', () => {
     expect(c.corpo).toEqual({
       terminals: [{ id: TERMINAL, operating_mode: 'PDV' }],
     });
+  });
+});
+
+// ── a porta (o mesmo ValidationPipe do main.ts) ──────────────────────────────
+
+describe('DTOs do teste — o id da maquininha como o MP devolve (ERR-053)', () => {
+  const pipe = new ValidationPipe({
+    whitelist: true,
+    transform: true,
+    forbidNonWhitelisted: true,
+  });
+  const passar = (metatype: any, value: unknown) =>
+    pipe.transform(value, { type: 'body', metatype });
+
+  it('aceita o serial com hífen (Point real: PAX_Q92__Q92-…) e os da doc', async () => {
+    for (const terminalId of [
+      'PAX_Q92__Q92-1234567890',
+      'NEWLAND_N950__N950NCB801293324',
+      'PAX_A910__SMARTPOS1495357742',
+    ]) {
+      await expect(
+        passar(CriarTesteDto, { terminalId, valorCentavos: 100 }),
+      ).resolves.toMatchObject({ terminalId });
+      await expect(passar(ModoPdvDto, { terminalId })).resolves.toMatchObject({
+        terminalId,
+      });
+    }
+  });
+
+  it('recusa o que não é id de maquininha', async () => {
+    for (const terminalId of [
+      'PAX A910__X1',
+      'SEMSEPARADOR',
+      'PAX_A910__X/1',
+      '__X1',
+      'PAX_A910__',
+    ]) {
+      await expect(
+        passar(CriarTesteDto, { terminalId, valorCentavos: 100 }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
   });
 });
 
