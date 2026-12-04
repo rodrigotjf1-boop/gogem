@@ -5,6 +5,7 @@ import {
   Headers,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -17,6 +18,8 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { CriarPointDto } from './dto/criar-point.dto';
+import { CriarTesteDto, ModoPdvDto } from './dto/teste-point.dto';
+import { PointTesteService } from './point-teste.service';
 import { PointService } from './point.service';
 
 /**
@@ -27,7 +30,10 @@ import { PointService } from './point.service';
 @ApiTags('pagamentos')
 @Controller('pagamentos/point')
 export class PointController {
-  constructor(private readonly service: PointService) {}
+  constructor(
+    private readonly service: PointService,
+    private readonly teste: PointTesteService,
+  ) {}
 
   // Admin (JWT): lista as maquininhas Point da conta p/ escolher o device_id.
   // ANTES de `:id` para não ser capturado pela rota de status.
@@ -45,6 +51,54 @@ export class PointController {
   @Roles('gerente')
   journal(@Query('orderId') orderId?: string) {
     return this.service.journal(orderId);
+  }
+
+  // ── Admin (JWT, gerente+): cobrança de TESTE pela Orders API ────────────────
+  // (Auto atendimentos › Testar maquininha). Não cria pedido nem vai ao Regem.
+  // ANTES de `:id` para não serem capturadas pelas rotas do totem.
+  @Get('teste/terminais')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('gerente')
+  terminaisDoTeste() {
+    return this.teste.terminais();
+  }
+
+  @Post('teste/terminais/modo-pdv')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('gerente')
+  @HttpCode(200)
+  modoPdv(@Body() dto: ModoPdvDto) {
+    return this.teste.modoPdv(dto.terminalId);
+  }
+
+  @Post('teste')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('gerente')
+  criarTeste(@Body() dto: CriarTesteDto) {
+    return this.teste.criar(dto);
+  }
+
+  @Get('teste/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('gerente')
+  consultarTeste(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.teste.consultar(id);
+  }
+
+  @Post('teste/:id/cancelar')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('gerente')
+  @HttpCode(200)
+  cancelarTeste(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.teste.cancelar(id);
+  }
+
+  @Post('teste/:id/estornar')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('gerente')
+  @HttpCode(200)
+  estornarTeste(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.teste.estornar(id);
   }
 
   @Post()

@@ -7,6 +7,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { usePodeEscrever } from '@/auth/auth-context';
+import { TestarMaquininhaDialog } from '@/components/frota/testar-maquininha-dialog';
 import {
   codigoExpirado,
   estaOnline,
@@ -26,6 +27,7 @@ export default function FrotaPage() {
   const { data, isLoading, isError, refetch } = useDispositivos();
 
   const [novoAberto, setNovoAberto] = React.useState(false);
+  const [testarAberto, setTestarAberto] = React.useState(false);
   const [codigo, setCodigo] = React.useState<CodigoEmitido | null>(null);
   const [removendo, setRemovendo] = React.useState<Dispositivo | undefined>();
 
@@ -44,16 +46,31 @@ export default function FrotaPage() {
           </p>
         </div>
         {podeEscrever && (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => setNovoAberto(true)}
-          >
-            <Plus aria-hidden />
-            Novo totem
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setTestarAberto(true)}
+            >
+              <CreditCard aria-hidden />
+              Testar maquininha
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setNovoAberto(true)}
+            >
+              <Plus aria-hidden />
+              Novo totem
+            </Button>
+          </div>
         )}
       </header>
+
+      <TestarMaquininhaDialog
+        aberto={testarAberto}
+        onFechar={() => setTestarAberto(false)}
+      />
 
       {isLoading && (
         <div
