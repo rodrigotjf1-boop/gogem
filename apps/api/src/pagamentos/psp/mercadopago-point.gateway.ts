@@ -19,6 +19,7 @@ export function normalizarTipoPagamento(paymentTypeId?: string): string {
     case 'prepaid_card':
       return 'pre-pago';
     case 'voucher':
+    case 'voucher_card': // nome na Orders API (payment_method.type)
     case 'ticket':
     case 'account_money':
       return 'voucher';
@@ -259,4 +260,247 @@ export function parsePointWebhook(
     b?.data?.id ?? b?.id ?? query['data.id'] ?? query['id'] ?? b?.resource;
   if (!id) return null;
   return { intentId: String(id) };
+}
+
+// ─── Orders API (a nova, que substitui a Payment Intents) ────────────────────
+// Doc: https://www.mercadopago.com.br/developers/pt/docs/mp-point/payment-processing
+// Na Orders API a order "é enviada automaticamente ao terminal Point indicado"
+// (modo PDV) — o "Atualizar" da maquininha fica só de reserva. Por enquanto SÓ a
+// cobrança de TESTE do admin usa este caminho; o totem segue na Payment Intents
+// (acima) até o teste em campo confirmar.
+
+/** Erro devolvido pela Orders API, com o código do MP (ex.: `already_queued_order_for_terminal`). */
+export class ErroOrdersPoint extends Error {
+  constructor(
+    readonly status: number,
+    readonly codigo: string | null,
+    mensagem: string,
+  ) {
+    super(mensagem);
+    this.name = 'ErroOrdersPoint';
+  }
+}
+
+/** Uma maquininha da conta, como o `GET /terminals/v1/list` devolve. */
+export interface TerminalPoint {
+  /** `<modelo>__<serial>` — vai como `config.point.terminal_id`, exatamente assim. */
+  id: string;
+  posId: string | null;
+  storeId: string | null;
+  externalPosId: string | null;
+  /** PDV | STANDALONE | UNDEFINED. */
+  modo: string | null;
+}
+
+/** Order da Orders API, só com o que o GoGeM usa. */
+export interface OrderPoint {
+  /** `ORD…` */
+  id: string;
+  /** created | at_terminal | processed | action_required | failed | expired | refunded | canceled */
+  status: string;
+  statusDetail: string | null;
+  /** Forma real (credito|debito|voucher|…) — só depois de paga. */
+  forma: string | null;
+  bandeira: string | null;
+}
+
+export interface CriarOrderInput {
+  terminalId: string;
+  valorCentavos: number;
+  /** `external_reference` (até 64; letras, números, `-` e `_`) — também é a chave de idempotência. */
+  referencia: string;
+  /** Duração ISO 8601, de PT30S a PT3H (sem ela, o MP expira em 15 min). */
+  expiracao: string;
+}
+
+/** Centavos (inteiro) → "15.00": a Orders API recebe o valor em TEXTO com 2 casas. Sem float. */
+export function valorDaOrder(centavos: number): string {
+  if (!Number.isInteger(centavos) || centavos <= 0) {
+    throw new Error(`Valor inválido para a order: ${centavos}`);
+  }
+  const reais = Math.floor(centavos / 100);
+  const resto = centavos % 100;
+  return `${reais}.${String(resto).padStart(2, '0')}`;
+}
+
+/** Lê a order do MP (criar, consultar e estornar devolvem o mesmo formato). */
+export function lerOrder(b: any): OrderPoint {
+  const pag = b?.transactions?.payments?.[0];
+  const pm = pag?.payment_method;
+  const status = String(b?.status ?? '');
+  // A forma só vale depois de paga (antes, é o que o vendedor pré-escolheu).
+  const pago = status === 'processed' || status === 'refunded';
+  const c =
+    pago && pm && (pm.type || pm.id)
+      ? classificarPagamento(pm.type, pm.id)
+      : null;
+  return {
+    id: String(b?.id ?? ''),
+    status,
+    statusDetail: b?.status_detail ? String(b.status_detail) : null,
+    forma: c?.tipo ?? null,
+    bandeira: c?.bandeira ?? null,
+  };
+}
+
+/** Lê o erro do MP sem supor um formato só (`errors[0].code`, `code` ou `error`). */
+function lerErro(status: number, texto: string): ErroOrdersPoint {
+  let codigo: string | null = null;
+  let msg = '';
+  try {
+    const b = JSON.parse(texto) as Record<string, any>;
+    const e0 = Array.isArray(b?.errors) ? b.errors[0] : undefined;
+    codigo = e0?.code ?? b?.code ?? b?.error ?? null;
+    msg = e0?.message ?? b?.message ?? '';
+  } catch {
+    msg = texto;
+  }
+  return new ErroOrdersPoint(
+    status,
+    codigo ? String(codigo) : null,
+    `Orders API ${status}${codigo ? ` ${codigo}` : ''}: ${String(msg).slice(0, 300)}`,
+  );
+}
+
+/** Prazo de cada chamada ao MP — quem espera é uma pessoa no admin. */
+const PRAZO_MS = 10_000;
+
+/**
+ * Cliente da Orders API para a Point (modo PDV). Só precisa do access token da
+ * loja; a maquininha vai no corpo de cada order (`config.point.terminal_id`).
+ */
+export class MercadoPagoPointOrders {
+  constructor(private readonly accessToken: string) {}
+
+  /** `GET /terminals/v1/list` (paginado por offset, até 50 por página). */
+  async listarTerminais(): Promise<TerminalPoint[]> {
+    const todos: TerminalPoint[] = [];
+    let offset = 0;
+    for (let pagina = 0; pagina < 20; pagina++) {
+      const b = await this.pedir(
+        'GET',
+        `/terminals/v1/list?limit=50&offset=${offset}`,
+      );
+      const lista = (b?.data?.terminals ?? []) as any[];
+      for (const t of lista) {
+        todos.push({
+          id: String(t.id),
+          posId: t.pos_id != null ? String(t.pos_id) : null,
+          storeId: t.store_id != null ? String(t.store_id) : null,
+          externalPosId: t.external_pos_id ? String(t.external_pos_id) : null,
+          modo: t.operating_mode ? String(t.operating_mode) : null,
+        });
+      }
+      offset += lista.length;
+      const total = Number(b?.paging?.total ?? 0);
+      if (lista.length === 0 || offset >= total) break;
+    }
+    return todos;
+  }
+
+  /** `PATCH /terminals/v1/setup` — só PDV é aceito; o MP pede reiniciar a maquininha depois. */
+  async colocarEmModoPdv(terminalId: string): Promise<void> {
+    await this.pedir('PATCH', '/terminals/v1/setup', {
+      terminals: [{ id: terminalId, operating_mode: 'PDV' }],
+    });
+  }
+
+  /** `POST /v1/orders` (type point). A chave de idempotência é a própria referência. */
+  async criarOrder(i: CriarOrderInput): Promise<OrderPoint> {
+    const b = await this.pedir(
+      'POST',
+      '/v1/orders',
+      {
+        type: 'point',
+        external_reference: i.referencia,
+        expiration_time: i.expiracao,
+        transactions: { payments: [{ amount: valorDaOrder(i.valorCentavos) }] },
+        config: { point: { terminal_id: i.terminalId } },
+      },
+      { 'X-Idempotency-Key': i.referencia },
+    );
+    return lerOrder(b);
+  }
+
+  /** `GET /v1/orders/{id}`. */
+  async consultarOrder(id: string): Promise<OrderPoint> {
+    return lerOrder(
+      await this.pedir('GET', `/v1/orders/${encodeURIComponent(id)}`),
+    );
+  }
+
+  /**
+   * `POST /v1/orders/{id}/cancel`. 200 = cancelada na hora (`created`); 202 = a
+   * maquininha já tinha pego (`at_terminal`): o MP só aceitou o pedido, e o
+   * cancelamento vale quando ele confirmar. O cabeçalho `at_terminal` é ignorado
+   * em `created`, então vai sempre.
+   */
+  async cancelarOrder(
+    id: string,
+    chave: string,
+  ): Promise<'cancelada' | 'pedido_aceito'> {
+    const res = await this.chamar(
+      'POST',
+      `/v1/orders/${encodeURIComponent(id)}/cancel`,
+      undefined,
+      {
+        'X-Idempotency-Key': chave,
+        'x-allow-cancelable-status': 'at_terminal',
+      },
+    );
+    return res.status === 202 ? 'pedido_aceito' : 'cancelada';
+  }
+
+  /** `POST /v1/orders/{id}/refund` sem corpo = estorno total (só de order `processed`). */
+  async reembolsarOrder(id: string, chave: string): Promise<OrderPoint> {
+    return lerOrder(
+      await this.pedir(
+        'POST',
+        `/v1/orders/${encodeURIComponent(id)}/refund`,
+        undefined,
+        { 'X-Idempotency-Key': chave },
+      ),
+    );
+  }
+
+  private async pedir(
+    metodo: string,
+    caminho: string,
+    corpo?: unknown,
+    extras: Record<string, string> = {},
+  ): Promise<any> {
+    const res = await this.chamar(metodo, caminho, corpo, extras);
+    const texto = await res.text().catch(() => '');
+    if (!texto) return {};
+    try {
+      return JSON.parse(texto);
+    } catch {
+      return {};
+    }
+  }
+
+  /** Faz a chamada; resposta fora de 2xx vira `ErroOrdersPoint` com o código do MP. */
+  private async chamar(
+    metodo: string,
+    caminho: string,
+    corpo: unknown,
+    extras: Record<string, string>,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.accessToken}`,
+      ...extras,
+    };
+    if (corpo !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`${BASE}${caminho}`, {
+      method: metodo,
+      headers,
+      body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
+      signal: AbortSignal.timeout(PRAZO_MS),
+    });
+    if (!res.ok) {
+      const texto = await res.text().catch(() => '');
+      throw lerErro(res.status, texto);
+    }
+    return res;
+  }
 }

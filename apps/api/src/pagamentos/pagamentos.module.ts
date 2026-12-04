@@ -3,6 +3,7 @@ import { RegemModule } from '../integracoes/regem/regem.module';
 import { CancelamentoService } from './cancelamento.service';
 import { PagamentosController } from './pagamentos.controller';
 import { PagamentosService } from './pagamentos.service';
+import { PointTesteService } from './point-teste.service';
 import { PointController } from './point.controller';
 import { PointService } from './point.service';
 import { PspResolver } from './psp/psp-resolver';
@@ -20,6 +21,7 @@ import { PspResolver } from './psp/psp-resolver';
   providers: [
     PagamentosService,
     PointService,
+    PointTesteService,
     PspResolver,
     CancelamentoService,
   ],

@@ -133,6 +133,106 @@ export function usePointDevices(enabled: boolean) {
   });
 }
 
+// ── Testar maquininha (cobrança de teste pela Orders API) ────────────────────
+
+/** Maquininha da conta MP (Orders API) + o totem da loja que a usa. */
+export interface TerminalDoTeste {
+  id: string;
+  posId: string | null;
+  storeId: string | null;
+  externalPosId: string | null;
+  /** PDV | STANDALONE | UNDEFINED. */
+  modo: string | null;
+  totem: string | null;
+}
+
+/** Cobrança de teste como a API devolve. */
+export interface CobrancaTeste {
+  id: string;
+  terminalId: string;
+  valorCentavos: number;
+  /** created | at_terminal | processed | action_required | failed | expired | refunded | canceled | nao_enviada */
+  situacao: string;
+  detalhe: string | null;
+  forma: string | null;
+  bandeira: string | null;
+  criadoEm: string;
+  mensagem?: string;
+}
+
+/** Situações em que a cobrança não muda mais sozinha (para de consultar). */
+const SITUACOES_PARADAS = new Set([
+  'processed',
+  'refunded',
+  'canceled',
+  'expired',
+  'failed',
+  'action_required',
+  'nao_enviada',
+]);
+
+export function cobrancaParada(situacao: string): boolean {
+  return SITUACOES_PARADAS.has(situacao);
+}
+
+/** Maquininhas da conta pela Orders API (sob demanda). */
+export function useTerminaisDoTeste(enabled: boolean) {
+  return useQuery({
+    queryKey: ['point-teste-terminais'] as const,
+    queryFn: () =>
+      apiGet<TerminalDoTeste[]>('/pagamentos/point/teste/terminais'),
+    enabled,
+    retry: false,
+    staleTime: 0,
+  });
+}
+
+export function useModoPdv() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (terminalId: string) =>
+      apiPost<{ ok: true; mensagem: string }, { terminalId: string }>(
+        '/pagamentos/point/teste/terminais/modo-pdv',
+        { terminalId },
+      ),
+    onSuccess: () =>
+      qc.invalidateQueries({ queryKey: ['point-teste-terminais'] }),
+  });
+}
+
+export function useCriarTeste() {
+  return useMutation({
+    mutationFn: (v: { terminalId: string; valorCentavos: number }) =>
+      apiPost<CobrancaTeste, typeof v>('/pagamentos/point/teste', v),
+  });
+}
+
+/** Acompanha a cobrança: consulta a cada 3 s até ela parar. */
+export function useCobrancaTeste(id: string | null) {
+  return useQuery({
+    queryKey: ['point-teste', id] as const,
+    queryFn: () => apiGet<CobrancaTeste>(`/pagamentos/point/teste/${id}`),
+    enabled: Boolean(id),
+    retry: false,
+    refetchInterval: (q) =>
+      q.state.data && cobrancaParada(q.state.data.situacao) ? false : 3000,
+  });
+}
+
+export function useCancelarTeste() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiPost<CobrancaTeste>(`/pagamentos/point/teste/${id}/cancelar`),
+  });
+}
+
+export function useEstornarTeste() {
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiPost<CobrancaTeste>(`/pagamentos/point/teste/${id}/estornar`),
+  });
+}
+
 /** Um código expirou? (compara com agora). */
 export function codigoExpirado(codigoExpiraEm: string | null): boolean {
   if (!codigoExpiraEm) return true;
