@@ -187,6 +187,79 @@ class _PontosAguardandoState extends State<PontosAguardando> with SingleTickerPr
   }
 }
 
+/// Azul do botão "Atualizar" que aparece na tela da Point.
+const corAtualizarDaPoint = Color(0xFF2D7FF9);
+
+/// Os passos da Point em modo PDV, os mesmos da tela padrão, da GoGen, do Diner 58 e do
+/// Estúdio: (1) "Na maquininha, toque em [Atualizar]" e (2) "Escolha a forma (crédito,
+/// débito ou vale) e pague". A Point Pro 3 nem sempre carrega a cobrança sozinha — a doc do
+/// Mercado Pago manda tocar "Atualizar" — e, sem o passo 1, o cliente fica parado olhando a
+/// maquininha. Todo modelo mostra estes passos na tela da maquininha.
+class PassosDaPoint extends StatelessWidget {
+  const PassosDaPoint({
+    super.key,
+    required this.tokens,
+    this.estiloPasso,
+    this.tamanho = 30,
+  });
+
+  final TemplateTokens tokens;
+
+  /// Estilo do texto dos passos (a fonte do modelo). Nulo = `tokens.texto` em `muted`.
+  final TextStyle? estiloPasso;
+
+  /// Tamanho do texto em px de desenho (sobre 1080 de largura).
+  final double tamanho;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = tokens;
+    final passo =
+        estiloPasso ?? t.texto(context.dz(tamanho), cor: t.muted, altura: 1.3);
+    Widget numero(String n) => Container(
+          width: context.dz(44),
+          height: context.dz(44),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: t.accent, shape: BoxShape.circle),
+          child: Text(n,
+              style: t.texto(context.dz(24),
+                  peso: FontWeight.w900, cor: t.onAccent)),
+        );
+    return Column(
+      key: const ValueKey('passos-point'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          numero('1'),
+          SizedBox(width: context.dz(14)),
+          Flexible(child: Text('Na maquininha, toque em', style: passo)),
+          SizedBox(width: context.dz(12)),
+          Container(
+            padding: EdgeInsets.symmetric(
+                horizontal: context.dz(22), vertical: context.dz(8)),
+            decoration: BoxDecoration(
+              color: corAtualizarDaPoint,
+              borderRadius: BorderRadius.circular(context.dz(12)),
+            ),
+            child: Text('Atualizar',
+                style: t.texto(context.dz(26),
+                    peso: FontWeight.w900, cor: const Color(0xFFFFFFFF))),
+          ),
+        ]),
+        SizedBox(height: context.dz(14)),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          numero('2'),
+          SizedBox(width: context.dz(14)),
+          Flexible(
+            child: Text('Escolha a forma (crédito, débito ou vale) e pague',
+                style: passo),
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
 /// Maquininha desenhada em widgets (sem imagem): corpo escuro, tela clara com o total e
 /// teclado; um cartão se aproxima em loop (2,6 s), com ondas de aproximação. É mostrada
 /// quando o pagamento está na Point.

@@ -337,8 +337,8 @@ class _Brasa2PagamentoState extends State<Brasa2Pagamento> {
                 child: Text('Use a maquininha abaixo', maxLines: 1, style: brasaTitulo(context, 92)),
               ),
               SizedBox(height: context.dz(26)),
-              Text('Aproxime o cartão ou celular, ou insira o cartão',
-                  textAlign: TextAlign.center, style: brasaTexto(context, 32, cor: _t.muted, altura: 1.4)),
+              // Os passos da Point em modo PDV (os mesmos da tela padrão, GoGen, Diner e Estúdio).
+              PassosDaPoint(tokens: _t, estiloPasso: brasaTexto(context, 32, cor: _t.muted, altura: 1.4)),
               SizedBox(height: context.dz(60)),
               MaquininhaAnimada(
                 totalCentavos: p.totalCentavos,
