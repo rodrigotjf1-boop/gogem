@@ -88,7 +88,7 @@ export class RegemSyncPoller implements OnModuleInit, OnModuleDestroy {
             if (alterados > 0) {
               await this.publicacao.publicar(null);
               this.logger.log(
-                `Regem→GoGeM: ${alterados} produto(s) sincronizado(s) (tenant ${tenantId}).`,
+                `Regem→GoGeM: ${alterados} produto(s) e opção(ões) sincronizado(s) (tenant ${tenantId}).`,
               );
             }
             // F4 — telemetria do espelho: registra o ciclo (só quando há

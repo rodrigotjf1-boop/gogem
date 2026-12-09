@@ -28,6 +28,16 @@ export interface RegemOpcao {
   /** De-para PDV da opção (chave do de-para). Pode ser null. */
   codigoPdv: string | null;
   ordem: number;
+  /**
+   * URL pública da foto da opção (a da opção de origem no Regem, senão a do produto
+   * do mesmo código PDV). Null = sem foto; ausente = Regem anterior a 09/12/2026.
+   */
+  imagem?: string | null;
+  /**
+   * `false` = fora de venda no Regem (desativada, esgotada, apagada ou pausada no
+   * Regem). Ausente = Regem anterior a 09/12/2026 (não se sabe: nada muda).
+   */
+  disponivel?: boolean;
 }
 
 /** Grupo de complementos (etapa) de um produto no Regem. */

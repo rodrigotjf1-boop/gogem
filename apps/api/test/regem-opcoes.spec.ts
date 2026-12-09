@@ -258,3 +258,99 @@ describe('importar — opções de mesmo nome no mesmo grupo (ERR-040)', () => {
     });
   });
 });
+
+/**
+ * Foto e venda da opção vindas do Regem (pedido do dono, 09/12/2026): o tema do totem mostra a foto do adicional
+ * e a opção pausada no Regem sai do totem. O Regem antigo (sem os campos) não muda nada; sem foto no Regem, a
+ * posta no painel fica.
+ */
+describe('importar — foto e venda da opção', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('grupo novo: a opção nasce com a foto e a venda do Regem; a do Regem antigo nasce à venda e sem foto', async () => {
+    const { service, prisma, client } = makeService();
+    client.fetchCatalogo.mockResolvedValue(
+      catalogo([
+        {
+          ...opcao('ro-bacon', 'Bacon', 'B-1', 1),
+          imagem: 'https://fotos.exemplo/bacon.jpg',
+          disponivel: false,
+        },
+        opcao('ro-ovo', 'Ovo', 'O-1', 2),
+      ]),
+    );
+
+    await service.importar();
+
+    const criadas = prisma.complementoOpcao.create.mock.calls.map(
+      (c: any) => c[0].data,
+    );
+    expect(criadas[0]).toMatchObject({
+      nome: 'Bacon',
+      imagemUrl: 'https://fotos.exemplo/bacon.jpg',
+      disponivel: false,
+    });
+    expect(criadas[1]).toMatchObject({
+      nome: 'Ovo',
+      imagemUrl: null,
+      disponivel: true,
+    });
+  });
+
+  it('opção que já existe: grava a foto e a venda do Regem', async () => {
+    const { service, prisma, client } = makeService();
+    client.fetchCatalogo.mockResolvedValue(
+      catalogo([
+        {
+          ...opcao('ro-bacon', 'Bacon', 'B-1', 1),
+          imagem: 'https://fotos.exemplo/bacon.jpg',
+          disponivel: false,
+        },
+      ]),
+    );
+    comGrupoExistente(prisma, [
+      {
+        id: 'go-bacon',
+        nome: 'Bacon',
+        externalRefs: [{ sistema: 'regem', codigo_pdv: 'B-1' }],
+      },
+    ]);
+
+    await service.importar();
+
+    expect(prisma.complementoOpcao.update.mock.calls[0][0]).toMatchObject({
+      where: { id: 'go-bacon' },
+      data: { imagemUrl: 'https://fotos.exemplo/bacon.jpg', disponivel: false },
+    });
+  });
+
+  it('Regem sem foto (ou com caminho relativo) e sem a venda: a foto e a venda do painel ficam', async () => {
+    const { service, prisma, client } = makeService();
+    client.fetchCatalogo.mockResolvedValue(
+      catalogo([
+        { ...opcao('ro-bacon', 'Bacon', 'B-1', 1), imagem: null },
+        { ...opcao('ro-ovo', 'Ovo', 'O-1', 2), imagem: 'uploads/ovo.jpg' },
+      ]),
+    );
+    comGrupoExistente(prisma, [
+      {
+        id: 'go-bacon',
+        nome: 'Bacon',
+        externalRefs: [{ sistema: 'regem', codigo_pdv: 'B-1' }],
+      },
+      {
+        id: 'go-ovo',
+        nome: 'Ovo',
+        externalRefs: [{ sistema: 'regem', codigo_pdv: 'O-1' }],
+      },
+    ]);
+
+    await service.importar();
+
+    expect(prisma.complementoOpcao.update).toHaveBeenCalledTimes(2);
+    for (const [arg] of prisma.complementoOpcao.update.mock.calls as any[]) {
+      expect(arg.data).not.toHaveProperty('imagemUrl');
+      expect(arg.data).not.toHaveProperty('disponivel');
+    }
+  });
+});
