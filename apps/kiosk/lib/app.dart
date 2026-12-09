@@ -71,13 +71,16 @@ class _GogemKioskAppState extends ConsumerState<GogemKioskApp> {
       debugShowCheckedModeBanner: false,
       theme: temaDoApp(ap),
       routerConfig: router,
-      // Idle inteligente (F4): sem toque por 90s no meio de um pedido → volta
-      // ao descanso e limpa carrinho/checkout (o próximo cliente começa do
-      // zero) — nunca durante uma venda. Desligado em testes de widget (evita
-      // timer pendente).
+      // Idle inteligente (F4): sem toque por 1 min no meio de um pedido → aviso
+      // "Você ainda está aí?" com a contagem de 20 s; zerou → volta ao descanso e
+      // limpa carrinho/checkout (o próximo cliente começa do zero) — nunca durante
+      // uma venda. Fora do pedido, volta direto. Desligado em testes de widget
+      // (evita timer pendente).
       builder: widget.iniciarSync
           ? (context, child) => InatividadeGuard(
               aoExpirar: () => router.go('/descanso'),
+              deveAvisar: () => rotaComAvisoDeInatividade(
+                  router.routerDelegate.currentConfiguration.uri.path),
               child: child ?? const SizedBox.shrink())
           : null,
     );
