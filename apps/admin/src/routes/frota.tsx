@@ -1,5 +1,13 @@
 import * as React from 'react';
-import { Loader2, Plus, Radio, RotateCcw, Ban, CreditCard } from 'lucide-react';
+import {
+  Loader2,
+  Plus,
+  Radio,
+  RotateCcw,
+  Ban,
+  CreditCard,
+  Pencil,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -14,12 +22,14 @@ import {
   useCriarDispositivo,
   useDispositivos,
   usePointDevices,
+  useRenomearTotem,
   useReparear,
   useRevogar,
   useVincularMaquininha,
   type CodigoEmitido,
   type Dispositivo,
 } from '@/lib/frota';
+import { mensagemDeErro } from '@/lib/publicacao';
 
 /** Frota — cadastro e pareamento dos totens (device token, sem JWT de 12h). */
 export default function FrotaPage() {
@@ -30,6 +40,7 @@ export default function FrotaPage() {
   const [testarAberto, setTestarAberto] = React.useState(false);
   const [codigo, setCodigo] = React.useState<CodigoEmitido | null>(null);
   const [removendo, setRemovendo] = React.useState<Dispositivo | undefined>();
+  const [renomeando, setRenomeando] = React.useState<Dispositivo | null>(null);
 
   const criar = useCriarDispositivo();
   const reparear = useReparear();
@@ -181,6 +192,17 @@ export default function FrotaPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            aria-label={`Renomear ${d.nome}`}
+                            onClick={() => setRenomeando(d)}
+                          >
+                            <Pencil className="size-4" aria-hidden />
+                            Renomear
+                          </Button>
+                        )}
+                        {d.ativo && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             onClick={async () => {
                               const r = await reparear.mutateAsync(d.id);
                               setCodigo(r);
@@ -225,6 +247,13 @@ export default function FrotaPage() {
       />
 
       <CodigoDialog codigo={codigo} onFechar={() => setCodigo(null)} />
+
+      {renomeando && (
+        <RenomearTotemDialog
+          d={renomeando}
+          onFechar={() => setRenomeando(null)}
+        />
+      )}
 
       <ConfirmDialog
         aberto={Boolean(removendo)}
@@ -398,6 +427,78 @@ function VincularMaquininhaDialog({
           )}
         </div>
       )}
+    </Dialog>
+  );
+}
+
+/**
+ * Renomear o totem: muda só o nome do painel. O aparelho não guarda o nome,
+ * então não precisa reparear; o pareamento e a maquininha ficam como estão.
+ */
+function RenomearTotemDialog({
+  d,
+  onFechar,
+}: {
+  d: Dispositivo;
+  onFechar: () => void;
+}) {
+  const renomear = useRenomearTotem();
+  const [nome, setNome] = React.useState(d.nome);
+  const [erro, setErro] = React.useState<string | null>(null);
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const limpo = nome.trim();
+    if (limpo.length === 0) {
+      setErro('Informe um nome para o totem.');
+      return;
+    }
+    setErro(null);
+    try {
+      await renomear.mutateAsync({ id: d.id, nome: limpo });
+      onFechar();
+    } catch (err) {
+      setErro(mensagemDeErro(err));
+    }
+  }
+
+  return (
+    <Dialog
+      aberto
+      onFechar={onFechar}
+      titulo="Renomear totem"
+      descricao="Muda só o nome no painel. O totem não precisa ser pareado de novo e a maquininha continua a mesma."
+    >
+      <form className="space-y-4" onSubmit={onSubmit} noValidate>
+        <div className="space-y-2">
+          <Label htmlFor="totem-novo-nome">Nome do totem</Label>
+          <Input
+            id="totem-novo-nome"
+            value={nome}
+            maxLength={120}
+            onChange={(e) => setNome(e.target.value)}
+            disabled={renomear.isPending}
+            autoFocus
+          />
+          {erro && <p className="text-xs text-destructive">{erro}</p>}
+        </div>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onFechar}
+            disabled={renomear.isPending}
+          >
+            Cancelar
+          </Button>
+          <Button type="submit" variant="primary" disabled={renomear.isPending}>
+            {renomear.isPending && (
+              <Loader2 className="animate-spin" aria-hidden />
+            )}
+            Salvar
+          </Button>
+        </div>
+      </form>
     </Dialog>
   );
 }

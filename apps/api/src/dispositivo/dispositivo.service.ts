@@ -111,6 +111,24 @@ export class DispositivoService {
   }
 
   /**
+   * Renomeia o totem. Só o nome do painel muda: o aparelho não guarda o nome
+   * (o pareamento devolve, mas o app não usa), então não precisa reparear, e o
+   * token, a maquininha e o servidor da loja ficam como estão.
+   */
+  async renomear(id: string, nome: string) {
+    const limpo = (nome ?? '').trim();
+    if (limpo.length === 0) {
+      throw new BadRequestException('Informe um nome para o totem.');
+    }
+    await this.getOne(id);
+    return this.prisma.dispositivo.update({
+      where: { id },
+      data: { nome: limpo },
+      select: DISPOSITIVO_SELECT,
+    });
+  }
+
+  /**
    * Vincula (ou desvincula) a maquininha Point deste totem (modo PDV
    * multi-terminal). Vazio/nulo = usa o device_id padrão da loja.
    */
