@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
+import '../comum/grupo_em_falta.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../escala.dart';
@@ -85,10 +86,18 @@ class _NeonProdutoViewState extends State<NeonProdutoView> with TickerProviderSt
                                 style: neonDisplay(context.dz(50), cor: _t.accent)),
                             for (final g in prod.grupos) ...[
                               SizedBox(height: context.dz(34)),
-                              _Grupo(
+                              AncoraDoGrupo(
                                 grupo: g,
                                 selecionadas: p.selecoes[g.id] ?? const [],
-                                onToggle: (o) => p.onToggle(g, o),
+                                emFalta: p.grupoEmFalta == g.id,
+                                pulso: p.avisoDeFalta,
+                                tokens: _t,
+                                mov: p.mov,
+                                child: _Grupo(
+                                  grupo: g,
+                                  selecionadas: p.selecoes[g.id] ?? const [],
+                                  onToggle: (o) => p.onToggle(g, o),
+                                ),
                               ),
                             ],
                           ]),
@@ -400,7 +409,7 @@ class _Rodape extends StatelessWidget {
             key: const ValueKey('adicionar'),
             rotulo: 'Adicionar · ${formatCentavos(p.totalCentavos)}',
             icone: Icons.shopping_bag_outlined,
-            onTap: p.valido ? p.onAdicionar : null,
+            onTap: p.valido ? p.onAdicionar : p.onTentarAdicionar,
           ),
         ),
       ]),

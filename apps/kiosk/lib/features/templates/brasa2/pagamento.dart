@@ -338,7 +338,7 @@ class _Brasa2PagamentoState extends State<Brasa2Pagamento> {
               ),
               SizedBox(height: context.dz(26)),
               // Os passos da Point em modo PDV (os mesmos da tela padrão, GoGen, Diner e Estúdio).
-              PassosDaPoint(tokens: _t, estiloPasso: brasaTexto(context, 32, cor: _t.muted, altura: 1.4)),
+              const PassosDaPoint(tokens: _t),
               SizedBox(height: context.dz(60)),
               MaquininhaAnimada(
                 totalCentavos: p.totalCentavos,

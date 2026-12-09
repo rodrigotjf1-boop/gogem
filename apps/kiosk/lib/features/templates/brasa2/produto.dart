@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
+import '../comum/grupo_em_falta.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../comum/selo.dart';
@@ -202,11 +203,19 @@ class _Brasa2ProdutoState extends State<Brasa2Produto> with TickerProviderStateM
               style: brasaTexto(context, 46, peso: FontWeight.w800, cor: _t.price)),
           for (final g in produto.grupos) ...[
             SizedBox(height: context.dz(30)),
-            _Grupo(
+            AncoraDoGrupo(
               grupo: g,
               selecionadas: p.selecoes[g.id] ?? const [],
+              emFalta: p.grupoEmFalta == g.id,
+              pulso: p.avisoDeFalta,
+              tokens: _t,
               mov: mov,
-              onToggle: (o) => p.onToggle(g, o),
+              child: _Grupo(
+                grupo: g,
+                selecionadas: p.selecoes[g.id] ?? const [],
+                mov: mov,
+                onToggle: (o) => p.onToggle(g, o),
+              ),
             ),
           ],
         ]),
@@ -233,7 +242,7 @@ class _Brasa2ProdutoState extends State<Brasa2Produto> with TickerProviderStateM
               rotulo: 'Adicionar · ${formatCentavos(p.totalCentavos)}',
               icone: BrasaIcone.sacola,
               mov: mov,
-              onTap: p.valido ? p.onAdicionar : null,
+              onTap: p.valido ? p.onAdicionar : p.onTentarAdicionar,
             ),
           ),
         ]),
@@ -254,6 +263,9 @@ class _Grupo extends StatelessWidget {
     final min = minEfetivo(grupo);
     final ok = selecaoValida(grupo, selecionadas);
     final regra = min > 0 ? (grupo.max > 1 ? 'Obrigatório · até ${grupo.max}' : 'Obrigatório') : 'Até ${grupo.max}';
+    // Obrigatório ainda sem escolha: o selo vem CHEIO na cor de destaque (antes era só o texto
+    // laranja num fundo discreto e passava despercebido — pedido do dono, 09/12/2026).
+    final pendente = min > 0 && !ok;
     final comFoto = grupo.opcoes.any((o) => (o.imagemUrl ?? '').isNotEmpty);
     final colunas = comFoto ? 4 : 2;
     final espaco = context.dz(14);
@@ -266,16 +278,17 @@ class _Grupo extends StatelessWidget {
         ),
         SizedBox(width: context.dz(12)),
         Container(
-          height: context.dz(44),
-          padding: EdgeInsets.symmetric(horizontal: context.dz(18)),
+          height: context.dz(pendente ? 52 : 44),
+          padding: EdgeInsets.symmetric(horizontal: context.dz(pendente ? 22 : 18)),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: min > 0 && !ok ? _t.hi : _t.surface2,
-            borderRadius: BorderRadius.circular(context.dz(22)),
+            color: pendente ? _t.accent : _t.surface2,
+            borderRadius: BorderRadius.circular(context.dz(26)),
           ),
           child: Text(regra,
               key: ValueKey('regra-${grupo.id}'),
-              style: brasaTexto(context, 20, peso: FontWeight.w800, cor: min > 0 && !ok ? _t.accent : _t.muted)),
+              style: brasaTexto(context, pendente ? 24 : 20,
+                  peso: FontWeight.w800, cor: pendente ? _t.onAccent : _t.muted)),
         ),
       ]),
       SizedBox(height: espaco),

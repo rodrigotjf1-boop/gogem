@@ -195,18 +195,18 @@ const corAtualizarDaPoint = Color(0xFF2D7FF9);
 /// débito ou vale) e pague". A Point Pro 3 nem sempre carrega a cobrança sozinha — a doc do
 /// Mercado Pago manda tocar "Atualizar" — e, sem o passo 1, o cliente fica parado olhando a
 /// maquininha. Todo modelo mostra estes passos na tela da maquininha.
+///
+/// Num quadro com a borda na cor de destaque, letra grande e na cor do texto (não a apagada):
+/// no totem da loja os passos pequenos passavam despercebidos (pedido do dono, 09/12/2026).
 class PassosDaPoint extends StatelessWidget {
   const PassosDaPoint({
     super.key,
     required this.tokens,
-    this.estiloPasso,
-    this.tamanho = 30,
+    this.tamanho = 40,
   });
 
+  /// As cores e a fonte de texto do modelo.
   final TemplateTokens tokens;
-
-  /// Estilo do texto dos passos (a fonte do modelo). Nulo = `tokens.texto` em `muted`.
-  final TextStyle? estiloPasso;
 
   /// Tamanho do texto em px de desenho (sobre 1080 de largura).
   final double tamanho;
@@ -214,48 +214,59 @@ class PassosDaPoint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = tokens;
-    final passo =
-        estiloPasso ?? t.texto(context.dz(tamanho), cor: t.muted, altura: 1.3);
+    final passo = t.texto(context.dz(tamanho),
+        peso: FontWeight.w700, cor: t.text, altura: 1.25);
     Widget numero(String n) => Container(
-          width: context.dz(44),
-          height: context.dz(44),
+          width: context.dz(64),
+          height: context.dz(64),
           alignment: Alignment.center,
           decoration: BoxDecoration(color: t.accent, shape: BoxShape.circle),
           child: Text(n,
-              style: t.texto(context.dz(24),
+              style: t.texto(context.dz(34),
                   peso: FontWeight.w900, cor: t.onAccent)),
         );
-    return Column(
+    return Container(
       key: const ValueKey('passos-point'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          numero('1'),
-          SizedBox(width: context.dz(14)),
-          Flexible(child: Text('Na maquininha, toque em', style: passo)),
-          SizedBox(width: context.dz(12)),
-          Container(
-            padding: EdgeInsets.symmetric(
-                horizontal: context.dz(22), vertical: context.dz(8)),
-            decoration: BoxDecoration(
-              color: corAtualizarDaPoint,
-              borderRadius: BorderRadius.circular(context.dz(12)),
+      padding: EdgeInsets.symmetric(
+          horizontal: context.dz(32), vertical: context.dz(26)),
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(context.dz(28)),
+        border: Border.all(color: t.accent, width: context.dz(3)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            numero('1'),
+            SizedBox(width: context.dz(18)),
+            Flexible(child: Text('Na maquininha, toque em', style: passo)),
+            SizedBox(width: context.dz(14)),
+            Container(
+              key: const ValueKey('passos-point-atualizar'),
+              padding: EdgeInsets.symmetric(
+                  horizontal: context.dz(28), vertical: context.dz(12)),
+              decoration: BoxDecoration(
+                color: corAtualizarDaPoint,
+                borderRadius: BorderRadius.circular(context.dz(16)),
+              ),
+              child: Text('Atualizar',
+                  style: t.texto(context.dz(tamanho),
+                      peso: FontWeight.w900, cor: const Color(0xFFFFFFFF))),
             ),
-            child: Text('Atualizar',
-                style: t.texto(context.dz(26),
-                    peso: FontWeight.w900, cor: const Color(0xFFFFFFFF))),
-          ),
-        ]),
-        SizedBox(height: context.dz(14)),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          numero('2'),
-          SizedBox(width: context.dz(14)),
-          Flexible(
-            child: Text('Escolha a forma (crédito, débito ou vale) e pague',
-                style: passo),
-          ),
-        ]),
-      ],
+          ]),
+          SizedBox(height: context.dz(20)),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            numero('2'),
+            SizedBox(width: context.dz(18)),
+            Flexible(
+              child: Text('Escolha a forma (crédito, débito ou vale) e pague',
+                  style: passo),
+            ),
+          ]),
+        ],
+      ),
     );
   }
 }

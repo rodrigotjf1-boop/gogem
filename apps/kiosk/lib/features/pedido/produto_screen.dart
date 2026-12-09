@@ -8,13 +8,15 @@ import '../../data/catalog/catalog_models.dart';
 import '../../data/catalog/catalog_sync.dart';
 import '../catalogo/produto_imagem.dart';
 import '../gogen/gogen_produto.dart';
+import '../templates/comum/grupo_em_falta.dart';
 import '../templates/kiosk_template.dart';
 import '../templates/providers.dart';
 import '../../domain/order/cart.dart';
 import '../../domain/order/order_models.dart';
 
 /// Configuração do produto: grupos de complementos com min/max/obrigatorio.
-/// O botão ADICIONAR só habilita quando TODOS os grupos estão válidos e mostra
+/// Com algum grupo obrigatório sem escolha, o ADICIONAR leva o cliente até ele (`AncoraDoGrupo`);
+/// com tudo válido, adiciona. Mostra
 /// o total ao vivo (produto + deltas) × quantidade.
 class ProdutoScreen extends ConsumerStatefulWidget {
   const ProdutoScreen({super.key, required this.produtoId});
@@ -26,6 +28,20 @@ class ProdutoScreen extends ConsumerStatefulWidget {
 class _ProdutoScreenState extends ConsumerState<ProdutoScreen> {
   final Map<String, List<OpcaoComplemento>> _sel = {};
   int _qtd = 1;
+
+  /// O grupo obrigatório que o último "Adicionar" com algo faltando apontou, e quantas vezes
+  /// o cliente tentou (cada toque rola e destaca de novo).
+  String? _emFalta;
+  int _avisoDeFalta = 0;
+
+  void _tentarAdicionar(Produto p) {
+    final g = primeiroGrupoEmFalta(p.grupos, _sel);
+    if (g == null) return;
+    setState(() {
+      _emFalta = g.id;
+      _avisoDeFalta++;
+    });
+  }
 
   void _toggle(GrupoComplemento g, OpcaoComplemento o) {
     setState(() {
@@ -96,6 +112,9 @@ class _ProdutoScreenState extends ConsumerState<ProdutoScreen> {
         onAdicionar: adicionar,
         onVoltar: () => context.pop(),
         mov: ref.watch(movimentoProvider),
+        grupoEmFalta: _emFalta,
+        avisoDeFalta: _avisoDeFalta,
+        onTentarAdicionar: () => _tentarAdicionar(p),
       ));
     }
 

@@ -67,6 +67,12 @@ void main() {
         expect(find.textContaining('Na maquininha, toque em'), findsOneWidget);
         expect(find.text('Atualizar'), findsOneWidget);
         expect(find.textContaining('crédito, débito ou vale'), findsWidgets);
+        // Todos pela peça comum, e grandes: no totem os passos pequenos passavam despercebidos.
+        expect(find.byKey(const ValueKey('passos-point')), findsOneWidget);
+        if (tamanho.width == 1080) {
+          final passo = t.widget<Text>(find.textContaining('Na maquininha, toque em'));
+          expect(passo.style?.fontSize, greaterThanOrEqualTo(36));
+        }
         expect(t.takeException(), isNull);
       });
     }
