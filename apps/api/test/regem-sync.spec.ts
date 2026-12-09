@@ -24,6 +24,11 @@ function makeImport() {
       update: vi.fn().mockResolvedValue({}),
       delete: vi.fn().mockResolvedValue({}),
     },
+    // Foto e venda das opções já importadas (09/12/2026).
+    complementoOpcao: {
+      findMany: vi.fn().mockResolvedValue([]),
+      update: vi.fn().mockResolvedValue({}),
+    },
   };
   const client = { fetchCatalogo: vi.fn() };
   const cardapios = { resolverAlvo: vi.fn().mockResolvedValue('card-1') };
@@ -303,6 +308,203 @@ describe('RegemImportService — conflitos (F3)', () => {
       where: { id: 'cf1' },
       data: { status: 'ignorado' },
     });
+  });
+});
+
+/**
+ * Foto e venda das opções a cada ciclo (pedido do dono, 09/12/2026). O id da opção no Regem muda quando o
+ * Regem refaz as opções do produto; o código PDV é o par de reserva, só quando todas as opções do Regem com
+ * ele dizem a mesma coisa.
+ */
+describe('RegemImportService.sincronizarLinkados — foto e venda das opções', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  /** Catálogo do Regem com um produto por lista de opções (cada um com um grupo). */
+  const catalogoComOpcoes = (...listas: Record<string, unknown>[][]) => ({
+    geradoEm: '2026-12-09',
+    categorias: [],
+    produtos: listas.map((opcoes, i) => ({
+      id: `rp-${i}`,
+      codigo: `90${i}`,
+      nome: `Lanche ${i}`,
+      precoVenda: 30,
+      ativo: true,
+      disponivelCardapio: true,
+      grupos: [{ id: `rg-${i}`, nome: 'Adicionais', min: 0, max: 3, opcoes }],
+    })),
+  });
+  const opcaoGogem = (
+    id: string,
+    ref: Record<string, unknown> | null,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    id,
+    imagemUrl: null,
+    disponivel: true,
+    externalRefs: ref ? [{ sistema: 'regem', ...ref }] : [],
+    ...extra,
+  });
+
+  it('pelo id da opção: grava a foto e a pausa do Regem e conta como alterado', async () => {
+    const { service, prisma, client } = makeImport();
+    client.fetchCatalogo.mockResolvedValue(
+      catalogoComOpcoes([
+        {
+          id: 'ro-bacon',
+          nome: 'Bacon',
+          codigoPdv: 'B-1',
+          imagem: 'https://fotos.exemplo/bacon.jpg',
+          disponivel: false,
+        },
+      ]),
+    );
+    prisma.produto.findMany.mockResolvedValue([]);
+    prisma.complementoOpcao.findMany.mockResolvedValue([
+      opcaoGogem('go-bacon', { codigo_pdv: 'B-1', regem_id: 'ro-bacon' }),
+      opcaoGogem('go-manual', null), // sem vínculo com o Regem → não mexe
+    ]);
+
+    const r = await service.sincronizarLinkados();
+
+    expect(r).toEqual({ verificados: 0, alterados: 1 });
+    expect(prisma.complementoOpcao.findMany.mock.calls[0][0].where).toEqual({
+      grupo: { produtos: { some: { produto: { cardapioId: 'card-1' } } } },
+    });
+    expect(prisma.complementoOpcao.update).toHaveBeenCalledTimes(1);
+    expect(prisma.complementoOpcao.update).toHaveBeenCalledWith({
+      where: { id: 'go-bacon' },
+      data: { imagemUrl: 'https://fotos.exemplo/bacon.jpg', disponivel: false },
+    });
+  });
+
+  it('o Regem refez as opções (id novo): casa pelo código', async () => {
+    const { service, prisma, client } = makeImport();
+    client.fetchCatalogo.mockResolvedValue(
+      catalogoComOpcoes([
+        {
+          id: 'ro-bacon-novo',
+          nome: 'Bacon',
+          codigoPdv: 'B-1',
+          imagem: 'https://fotos.exemplo/bacon.jpg',
+          disponivel: true,
+        },
+      ]),
+    );
+    prisma.produto.findMany.mockResolvedValue([]);
+    prisma.complementoOpcao.findMany.mockResolvedValue([
+      opcaoGogem('go-bacon', { codigo_pdv: 'B-1', regem_id: 'ro-bacon-velho' }),
+    ]);
+
+    const r = await service.sincronizarLinkados();
+
+    expect(r.alterados).toBe(1);
+    expect(prisma.complementoOpcao.update).toHaveBeenCalledWith({
+      where: { id: 'go-bacon' },
+      data: { imagemUrl: 'https://fotos.exemplo/bacon.jpg' },
+    });
+  });
+
+  it('código repetido no Regem com fotos diferentes: não mexe; com o mesmo valor: segue', async () => {
+    const { service, prisma, client } = makeImport();
+    client.fetchCatalogo.mockResolvedValue(
+      catalogoComOpcoes(
+        [
+          {
+            id: 'ro-x1',
+            nome: 'Molho',
+            codigoPdv: 'X',
+            imagem: 'https://f/a.jpg',
+          },
+          { id: 'ro-c1', nome: 'Cheddar', codigoPdv: 'C', disponivel: false },
+        ],
+        [
+          {
+            id: 'ro-x2',
+            nome: 'Molho',
+            codigoPdv: 'X',
+            imagem: 'https://f/b.jpg',
+          },
+          { id: 'ro-c2', nome: 'Cheddar', codigoPdv: 'C', disponivel: false },
+        ],
+      ),
+    );
+    prisma.produto.findMany.mockResolvedValue([]);
+    prisma.complementoOpcao.findMany.mockResolvedValue([
+      opcaoGogem('go-molho', { codigo_pdv: 'X' }),
+      opcaoGogem('go-cheddar', { codigo_pdv: 'C' }),
+    ]);
+
+    await service.sincronizarLinkados();
+
+    expect(prisma.complementoOpcao.update).toHaveBeenCalledTimes(1);
+    expect(prisma.complementoOpcao.update).toHaveBeenCalledWith({
+      where: { id: 'go-cheddar' },
+      data: { disponivel: false },
+    });
+  });
+
+  it('"Disponibilidade segue o Regem" desligado: a foto segue, a venda fica a do painel', async () => {
+    const { service, prisma, client } = makeImport();
+    prisma.integracao.findFirst.mockResolvedValue({
+      config: { dispSegueRegem: 'false' },
+    });
+    client.fetchCatalogo.mockResolvedValue(
+      catalogoComOpcoes([
+        {
+          id: 'ro-bacon',
+          nome: 'Bacon',
+          codigoPdv: 'B-1',
+          imagem: 'https://fotos.exemplo/bacon.jpg',
+          disponivel: false,
+        },
+      ]),
+    );
+    prisma.produto.findMany.mockResolvedValue([]);
+    prisma.complementoOpcao.findMany.mockResolvedValue([
+      opcaoGogem('go-bacon', { codigo_pdv: 'B-1', regem_id: 'ro-bacon' }),
+    ]);
+
+    await service.sincronizarLinkados();
+
+    expect(prisma.complementoOpcao.update).toHaveBeenCalledWith({
+      where: { id: 'go-bacon' },
+      data: { imagemUrl: 'https://fotos.exemplo/bacon.jpg' },
+    });
+  });
+
+  it('Regem antigo (sem foto nem venda) ou já igual: nada muda e não republica', async () => {
+    const { service, prisma, client } = makeImport();
+    client.fetchCatalogo.mockResolvedValue(
+      catalogoComOpcoes([
+        { id: 'ro-bacon', nome: 'Bacon', codigoPdv: 'B-1' },
+        {
+          id: 'ro-ovo',
+          nome: 'Ovo',
+          codigoPdv: 'O-1',
+          imagem: 'https://fotos.exemplo/ovo.jpg',
+          disponivel: true,
+        },
+      ]),
+    );
+    prisma.produto.findMany.mockResolvedValue([]);
+    prisma.complementoOpcao.findMany.mockResolvedValue([
+      // Foto posta no painel e pausa do painel: o Regem antigo não diz nada → ficam.
+      opcaoGogem(
+        'go-bacon',
+        { codigo_pdv: 'B-1', regem_id: 'ro-bacon' },
+        { imagemUrl: 'https://painel/bacon.jpg', disponivel: false },
+      ),
+      opcaoGogem(
+        'go-ovo',
+        { codigo_pdv: 'O-1', regem_id: 'ro-ovo' },
+        { imagemUrl: 'https://fotos.exemplo/ovo.jpg' },
+      ),
+    ]);
+
+    const r = await service.sincronizarLinkados();
+
+    expect(r.alterados).toBe(0);
+    expect(prisma.complementoOpcao.update).not.toHaveBeenCalled();
   });
 });
 

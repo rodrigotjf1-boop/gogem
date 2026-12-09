@@ -4,7 +4,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CardapioService } from '../../cardapio/cardapio.service';
 import {
   RegemCatalogClient,
+  type RegemCatalogo,
   type RegemGrupo,
+  type RegemOpcao,
   type RegemProduto,
 } from './regem-catalog.client';
 import { reaisToCentavos } from './reais-to-centavos';
@@ -258,7 +260,90 @@ export class RegemImportService {
         dispSegue,
       );
     }
+    alterados += await this.sincronizarOpcoes(alvo, catalogo, dispSegue);
     return { verificados, alterados };
+  }
+
+  /**
+   * A foto e a venda das opções JÁ importadas seguem o Regem a cada ciclo (pedido do dono,
+   * 09/12/2026: a foto do adicional aparece no totem sem precisar importar de novo; a opção
+   * pausada no Regem sai do totem). Não cria nem apaga opção — isso é o `importar`.
+   *
+   * O par no Regem: pelo id da opção quando ele ainda está no catálogo; senão pelo código
+   * PDV. O id da opção no Regem NÃO é estável: o Regem refaz as opções do produto (ids novos)
+   * a cada mudança na etapa. O código casa só quando todas as opções do Regem com ele dizem
+   * a mesma coisa (foto e venda) — código repetido com valores diferentes não mexe em nada.
+   * A foto do Regem entra quando ele tem uma (sem ela, a do painel fica); a venda segue o
+   * Regem só com "Disponibilidade segue o Regem" ligado, e só quando o Regem a informa.
+   * Devolve quantas opções mudaram (o chamador republica para a foto chegar ao totem).
+   */
+  private async sincronizarOpcoes(
+    cardapioId: string,
+    catalogo: RegemCatalogo,
+    dispSegue: boolean,
+  ): Promise<number> {
+    type Estado = { imagemUrl: string | null; disponivel: boolean | null };
+    const porId = new Map<string, Estado>();
+    const porCodigo = new Map<string, Estado | 'ambiguo'>();
+    for (const rp of catalogo.produtos ?? []) {
+      for (const rg of rp.grupos ?? []) {
+        for (const ro of rg.opcoes ?? []) {
+          const estado: Estado = {
+            imagemUrl: urlPublicaOuNull(ro.imagem),
+            disponivel: disponivelDaOpcao(ro),
+          };
+          const id = idDoRegem(ro);
+          if (id) porId.set(id, estado);
+          const codigo = (ro.codigoPdv ?? '').trim();
+          if (!codigo) continue;
+          const antes = porCodigo.get(codigo);
+          if (antes === undefined) porCodigo.set(codigo, estado);
+          else if (
+            antes !== 'ambiguo' &&
+            (antes.imagemUrl !== estado.imagemUrl ||
+              antes.disponivel !== estado.disponivel)
+          )
+            porCodigo.set(codigo, 'ambiguo');
+        }
+      }
+    }
+    if (!porId.size && !porCodigo.size) return 0;
+
+    const opcoes = await this.prisma.complementoOpcao.findMany({
+      where: { grupo: { produtos: { some: { produto: { cardapioId } } } } },
+      select: {
+        id: true,
+        imagemUrl: true,
+        disponivel: true,
+        externalRefs: true,
+      },
+    });
+    let alterados = 0;
+    for (const o of opcoes) {
+      const ref = refDoRegem(o.externalRefs);
+      if (!ref) continue;
+      const peloCodigo = porCodigo.get(ref.codigo);
+      const doRegem =
+        (ref.regemId ? porId.get(ref.regemId) : undefined) ??
+        (peloCodigo === 'ambiguo' ? undefined : peloCodigo);
+      if (!doRegem) continue;
+      const patch: { imagemUrl?: string; disponivel?: boolean } = {};
+      if (doRegem.imagemUrl && doRegem.imagemUrl !== o.imagemUrl)
+        patch.imagemUrl = doRegem.imagemUrl;
+      if (
+        dispSegue &&
+        doRegem.disponivel !== null &&
+        doRegem.disponivel !== o.disponivel
+      )
+        patch.disponivel = doRegem.disponivel;
+      if (!Object.keys(patch).length) continue;
+      await this.prisma.complementoOpcao.update({
+        where: { id: o.id },
+        data: patch,
+      });
+      alterados += 1;
+    }
+    return alterados;
   }
 
   /**
@@ -712,6 +797,11 @@ export class RegemImportService {
       const externalRefs: ExternalRef[] = codigo
         ? comRefDoRegem([], codigo, idDoRegem(ro))
         : [];
+      // Foto e venda da opção no Regem (09/12/2026), como no produto: a foto do Regem
+      // entra quando ele tem uma e, sem ela, a posta no painel fica; a disponibilidade
+      // segue o Regem — o Regem antigo, que não manda os campos, não muda nada.
+      const imagemUrl = urlPublicaOuNull(ro.imagem);
+      const disponivel = disponivelDaOpcao(ro);
       const existente = par.get(i);
       if (existente) {
         await this.prisma.complementoOpcao.update({
@@ -720,6 +810,8 @@ export class RegemImportService {
             nome: ro.nome,
             precoCentavosDelta,
             ordem: ro.ordem ?? 0,
+            ...(imagemUrl ? { imagemUrl } : {}),
+            ...(disponivel === null ? {} : { disponivel }),
             externalRefs: externalRefs as unknown as Prisma.InputJsonValue,
           },
         });
@@ -729,7 +821,8 @@ export class RegemImportService {
           grupoId,
           nome: ro.nome,
           precoCentavosDelta,
-          disponivel: true,
+          disponivel: disponivel ?? true,
+          imagemUrl,
           ordem: ro.ordem ?? 0,
           externalRefs: externalRefs as unknown as Prisma.InputJsonValue,
         } satisfies Omit<
@@ -762,6 +855,15 @@ export function disponivelNoGogem(rp: RegemProduto): boolean {
     : [];
   if (canais.some((c) => CANAIS_GOGEM.includes(c))) return false;
   return true;
+}
+
+/**
+ * Disponibilidade da opção pelo Regem: `false` quando ele a diz fora de venda,
+ * `true` quando a diz à venda, `null` quando não diz (Regem anterior a 09/12/2026 —
+ * quem chama não muda nada).
+ */
+export function disponivelDaOpcao(ro: RegemOpcao): boolean | null {
+  return typeof ro.disponivel === 'boolean' ? ro.disponivel : null;
 }
 
 /** Normaliza um nome para casamento: trim + lower-case. */
