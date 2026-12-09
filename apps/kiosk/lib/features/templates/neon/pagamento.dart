@@ -374,7 +374,7 @@ class _Point extends StatelessWidget {
             style: neonDisplay(context.dz(66), altura: 1.02)),
         SizedBox(height: context.dz(18)),
         // Os passos da Point em modo PDV (os mesmos da tela padrão, GoGen, Diner e Estúdio).
-        PassosDaPoint(tokens: _t, estiloPasso: neonTexto(context.dz(32), cor: _t.muted, altura: 1.3)),
+        const PassosDaPoint(tokens: _t),
         SizedBox(height: context.dz(60)),
         MaquininhaAnimada(totalCentavos: p.totalCentavos, tokens: _t, mov: p.mov, corCartao: _t.accent),
         SizedBox(height: context.dz(40)),

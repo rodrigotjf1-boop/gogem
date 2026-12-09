@@ -366,7 +366,8 @@ class _Point extends StatelessWidget {
             SizedBox(height: 26 * k),
             const TituloTela('Use a maquininha abaixo', centro: true),
             SizedBox(height: 26 * k),
-            const Subtitulo('Aproxime o cartão ou celular, ou insira o cartão', centro: true),
+            // Os passos da Point em modo PDV (a peça comum de todos os modelos — ERR-054).
+            const PassosDaPoint(tokens: _t),
             SizedBox(height: 34 * k),
             MaquininhaAnimada(
               totalCentavos: p.totalCentavos,
@@ -376,21 +377,6 @@ class _Point extends StatelessWidget {
               corTela: EstudioCores.telaMaquininha,
               corCorpo: EstudioCores.corpoMaquininha,
             ),
-            SizedBox(height: 30 * k),
-            // Instrução da Point em modo PDV (a mesma das telas padrão e GoGen).
-            const _PassoPoint(n: '1', texto: 'Na maquininha, toque em'),
-            SizedBox(height: 12 * k),
-            Container(
-              padding: EdgeInsets.symmetric(horizontal: 40 * k, vertical: 14 * k),
-              decoration: BoxDecoration(
-                color: EstudioCores.atualizarPoint,
-                borderRadius: BorderRadius.circular(14 * k),
-              ),
-              child: Text('Atualizar',
-                  style: _t.texto(28 * k, peso: FontWeight.w700, cor: EstudioCores.branco)),
-            ),
-            SizedBox(height: 20 * k),
-            const _PassoPoint(n: '2', texto: 'Escolha a forma (crédito, débito ou vale) e pague'),
             SizedBox(height: 26 * k),
             _Seta(mov: p.mov),
           ],
@@ -407,28 +393,6 @@ class _Point extends StatelessWidget {
           ),
         ),
       ),
-    ]);
-  }
-}
-
-class _PassoPoint extends StatelessWidget {
-  const _PassoPoint({required this.n, required this.texto});
-  final String n;
-  final String texto;
-
-  @override
-  Widget build(BuildContext context) {
-    final k = context.k;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Container(
-        width: 44 * k,
-        height: 44 * k,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(color: _t.accent, shape: BoxShape.circle),
-        child: Text(n, style: _t.texto(24 * k, peso: FontWeight.w800, cor: _t.onAccent)),
-      ),
-      SizedBox(width: 14 * k),
-      Flexible(child: Text(texto, textAlign: TextAlign.center, style: _t.texto(30 * k, peso: FontWeight.w600))),
     ]);
   }
 }

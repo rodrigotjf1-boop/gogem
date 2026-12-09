@@ -440,8 +440,7 @@ class _Point extends StatelessWidget {
             Text('Use a maquininha abaixo', textAlign: TextAlign.center, style: context.vDisplay(84, altura: 1)),
             SizedBox(height: context.dz(22)),
             // Os passos da Point em modo PDV (os mesmos da tela padrão, GoGen, Diner e Estúdio).
-            PassosDaPoint(
-                tokens: t, estiloPasso: context.vTexto(32, peso: FontWeight.w400, cor: t.muted, altura: 1.4)),
+            const PassosDaPoint(tokens: t),
             SizedBox(height: context.dz(60)),
             RepaintBoundary(
               child: MaquininhaAnimada(totalCentavos: p.totalCentavos, tokens: t, mov: p.mov, corCartao: t.accent),

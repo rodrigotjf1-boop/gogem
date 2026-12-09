@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
+import '../comum/grupo_em_falta.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../comum/selo.dart';
@@ -105,10 +106,18 @@ class _Cartao extends StatelessWidget {
                       style: _t.texto(context.dz(46), peso: FontWeight.w900, cor: _t.accent)),
                   for (final g in produto.grupos) ...[
                     SizedBox(height: context.dz(30)),
-                    _Grupo(
+                    AncoraDoGrupo(
                       grupo: g,
                       selecionadas: p.selecoes[g.id] ?? const [],
-                      onToggle: (o) => p.onToggle(g, o),
+                      emFalta: p.grupoEmFalta == g.id,
+                      pulso: p.avisoDeFalta,
+                      tokens: _t,
+                      mov: p.mov,
+                      child: _Grupo(
+                        grupo: g,
+                        selecionadas: p.selecoes[g.id] ?? const [],
+                        onToggle: (o) => p.onToggle(g, o),
+                      ),
                     ),
                   ],
                 ]),
@@ -134,7 +143,7 @@ class _Cartao extends StatelessWidget {
                     rotulo: 'Adicionar · ${formatCentavos(p.totalCentavos)}',
                     icone: Icons.shopping_bag_outlined,
                     expandir: true,
-                    onTap: p.valido ? p.onAdicionar : null,
+                    onTap: p.valido ? p.onAdicionar : p.onTentarAdicionar,
                   ),
                 ),
               ]),

@@ -399,14 +399,6 @@ class _Maquininha extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final passo = _t.texto(context.dz(30), cor: _t.muted, altura: 1.3);
-    Widget numero(String n) => Container(
-          width: context.dz(44),
-          height: context.dz(44),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(color: _t.accent, shape: BoxShape.circle),
-          child: Text(n, style: _t.texto(context.dz(24), peso: FontWeight.w900, cor: _t.onAccent)),
-        );
     return _Tela(
       centro: true,
       corpo: [
@@ -418,26 +410,8 @@ class _Maquininha extends StatelessWidget {
         SizedBox(height: context.dz(14)),
         Text('Use a maquininha abaixo', textAlign: TextAlign.center, style: _t.display(context.dz(62), altura: 1.05)),
         SizedBox(height: context.dz(22)),
-        // Os passos do Point em modo PDV (os mesmos da GoGen e da tela padrão).
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          numero('1'),
-          SizedBox(width: context.dz(14)),
-          Flexible(child: Text('Na maquininha, toque em', style: passo)),
-          SizedBox(width: context.dz(12)),
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: context.dz(22), vertical: context.dz(8)),
-            decoration:
-                BoxDecoration(color: const Color(0xFF2D7FF9), borderRadius: BorderRadius.circular(context.dz(12))),
-            child:
-                Text('Atualizar', style: _t.texto(context.dz(26), peso: FontWeight.w900, cor: const Color(0xFFFFFFFF))),
-          ),
-        ]),
-        SizedBox(height: context.dz(14)),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          numero('2'),
-          SizedBox(width: context.dz(14)),
-          Flexible(child: Text('Escolha a forma (crédito, débito ou vale) e pague', style: passo)),
-        ]),
+        // Os passos da Point em modo PDV (a peça comum de todos os modelos — ERR-054).
+        const PassosDaPoint(tokens: _t),
         SizedBox(height: context.dz(40)),
         MaquininhaAnimada(totalCentavos: p.totalCentavos, tokens: _t, mov: p.mov, corCartao: _t.accent),
         SizedBox(height: context.dz(24)),

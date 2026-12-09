@@ -111,6 +111,9 @@ class ProdutoProps {
     required this.onAdicionar,
     required this.onVoltar,
     this.mov = Movimento.parado,
+    this.grupoEmFalta,
+    this.avisoDeFalta = 0,
+    this.onTentarAdicionar,
   });
 
   final Produto produto;
@@ -124,6 +127,17 @@ class ProdutoProps {
   final VoidCallback onAdicionar;
   final VoidCallback onVoltar;
   final Movimento mov;
+
+  /// O grupo obrigatório que o último toque em "Adicionar" apontou (nulo = nenhum). O modelo
+  /// envolve cada grupo em `AncoraDoGrupo`, que rola até ele e o destaca.
+  final String? grupoEmFalta;
+
+  /// Conta os toques em "Adicionar" com algo faltando: cada número novo rola e treme de novo.
+  final int avisoDeFalta;
+
+  /// "Adicionar" tocado com obrigatório pendente. O botão do modelo usa
+  /// `valido ? onAdicionar : onTentarAdicionar` — nulo deixa o botão apagado, como antes.
+  final VoidCallback? onTentarAdicionar;
 }
 
 class PecaTambemProps {

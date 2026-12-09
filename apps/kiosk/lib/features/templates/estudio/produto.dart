@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
+import '../comum/grupo_em_falta.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../comum/selo.dart';
@@ -223,11 +224,19 @@ class _Corpo extends StatelessWidget {
             style: _t.texto(46 * k, peso: FontWeight.w800, cor: _t.price)),
         for (final g in produto.grupos) ...[
           SizedBox(height: 30 * k),
-          _Grupo(
+          AncoraDoGrupo(
             grupo: g,
             selecionadas: p.selecoes[g.id] ?? const [],
-            onToggle: (o) => p.onToggle(g, o),
+            emFalta: p.grupoEmFalta == g.id,
+            pulso: p.avisoDeFalta,
+            tokens: _t,
             mov: p.mov,
+            child: _Grupo(
+              grupo: g,
+              selecionadas: p.selecoes[g.id] ?? const [],
+              onToggle: (o) => p.onToggle(g, o),
+              mov: p.mov,
+            ),
           ),
         ],
       ]),
@@ -400,7 +409,7 @@ class _Rodape extends StatelessWidget {
               chave: 'adicionar',
               rotulo: 'Adicionar · ${formatCentavos(p.totalCentavos)}',
               icone: Icons.shopping_bag_outlined,
-              onTap: p.valido ? p.onAdicionar : null,
+              onTap: p.valido ? p.onAdicionar : p.onTentarAdicionar,
             ),
           ),
         ]),
