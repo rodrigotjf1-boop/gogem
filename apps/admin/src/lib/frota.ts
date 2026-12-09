@@ -4,7 +4,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { apiGet, apiPost } from '@/lib/api';
+import { apiGet, apiPatch, apiPost } from '@/lib/api';
 
 /**
  * Camada de dados da Frota (dispositivos/totens) sobre a API real. Espelha o
@@ -88,6 +88,18 @@ export function useCriarDispositivo() {
   return useMutation({
     mutationFn: (input: CriarDispositivoInput) =>
       apiPost<CodigoEmitido, CriarDispositivoInput>('/dispositivos', input),
+    onSuccess: () => invalidar(qc),
+  });
+}
+
+/** Renomeia o totem — só o nome do painel; o pareamento e a maquininha ficam. */
+export function useRenomearTotem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; nome: string }) =>
+      apiPatch<Dispositivo, { nome: string }>(`/dispositivos/${v.id}`, {
+        nome: v.nome,
+      }),
     onSuccess: () => invalidar(qc),
   });
 }

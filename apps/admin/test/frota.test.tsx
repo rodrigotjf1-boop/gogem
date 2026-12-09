@@ -110,6 +110,61 @@ describe('Frota', () => {
     expect(screen.getByText('123456')).toBeInTheDocument();
   });
 
+  it('renomeia o totem: manda só o nome novo e a lista mostra o nome novo', async () => {
+    let lista = DISPOSITIVOS;
+    let corpo: unknown = null;
+    server.use(
+      http.get(`${API}/dispositivos`, () => HttpResponse.json(lista)),
+      http.patch(`${API}/dispositivos/d2`, async ({ request }) => {
+        corpo = await request.json();
+        lista = DISPOSITIVOS.map((d) =>
+          d.id === 'd2' ? { ...d, nome: 'Totem 4' } : d,
+        );
+        return HttpResponse.json(lista[1]);
+      }),
+    );
+    montar('gerente');
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Renomear Totem caixa' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    const campo = within(dialog).getByLabelText('Nome do totem');
+    expect(campo).toHaveValue('Totem caixa');
+    fireEvent.change(campo, { target: { value: '  Totem 4 ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }));
+
+    expect(await screen.findByText('Totem 4')).toBeInTheDocument();
+    expect(corpo).toEqual({ nome: 'Totem 4' });
+    expect(screen.queryByText('Totem caixa')).not.toBeInTheDocument();
+  });
+
+  it('renomear com o nome vazio avisa e não chama a API', async () => {
+    let chamou = false;
+    server.use(
+      http.get(`${API}/dispositivos`, () => HttpResponse.json(DISPOSITIVOS)),
+      http.patch(`${API}/dispositivos/d2`, () => {
+        chamou = true;
+        return HttpResponse.json(DISPOSITIVOS[1]);
+      }),
+    );
+    montar('gerente');
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Renomear Totem caixa' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Nome do totem'), {
+      target: { value: '   ' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }));
+
+    expect(
+      await within(dialog).findByText('Informe um nome para o totem.'),
+    ).toBeInTheDocument();
+    expect(chamou).toBe(false);
+  });
+
   it('execução (somente leitura) não vê ação de novo totem', async () => {
     server.use(
       http.get(`${API}/dispositivos`, () => HttpResponse.json(DISPOSITIVOS)),
@@ -119,6 +174,9 @@ describe('Frota', () => {
     expect(await screen.findByText('Totem entrada')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Novo totem' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /^Renomear/ }),
     ).not.toBeInTheDocument();
   });
 });

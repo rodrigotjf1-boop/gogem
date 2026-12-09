@@ -1,6 +1,11 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DispositivoService } from '../src/dispositivo/dispositivo.service';
+import { RenomearDispositivoDto } from '../src/dispositivo/dto/renomear-dispositivo.dto';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { resumoDoTokenDoDispositivo } from '../src/auth/token-do-dispositivo';
 
@@ -82,6 +87,72 @@ describe('DispositivoService.list', () => {
     const arg = prisma.dispositivo.findMany.mock.calls[0][0];
     expect('token' in arg.select).toBe(false);
     expect(JSON.stringify(arg)).not.toContain('tenantId');
+  });
+});
+
+describe('DispositivoService.renomear', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('troca só o nome, sem espaço nas pontas, e SEM tenantId manual', async () => {
+    const { service, prisma } = makeService();
+    prisma.dispositivo.findFirst.mockResolvedValue({ id: 'd-1' });
+    prisma.dispositivo.update.mockResolvedValue({ id: 'd-1', nome: 'Totem 4' });
+
+    await service.renomear('d-1', '  Totem 4  ');
+
+    const arg = prisma.dispositivo.update.mock.calls[0][0];
+    expect(arg.where).toEqual({ id: 'd-1' });
+    // Só o nome: pareamento, token, maquininha e servidor ficam como estão.
+    expect(arg.data).toEqual({ nome: 'Totem 4' });
+    // A resposta não leva o token (o mesmo select da lista).
+    expect('token' in arg.select).toBe(false);
+    expect('tokenHash' in arg.select).toBe(false);
+    expect(JSON.stringify(arg)).not.toContain('tenantId');
+  });
+
+  it('400 com nome só de espaços, sem gravar', async () => {
+    const { service, prisma } = makeService();
+    prisma.dispositivo.findFirst.mockResolvedValue({ id: 'd-1' });
+    await expect(service.renomear('d-1', '   ')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(prisma.dispositivo.update).not.toHaveBeenCalled();
+  });
+
+  it('404 quando o totem não existe (outro tenant → null), sem gravar', async () => {
+    const { service, prisma } = makeService();
+    prisma.dispositivo.findFirst.mockResolvedValue(null);
+    await expect(service.renomear('x', 'Totem 4')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(prisma.dispositivo.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('RenomearDispositivoDto — a porta (o mesmo ValidationPipe do main.ts)', () => {
+  const pipe = new ValidationPipe({
+    whitelist: true,
+    transform: true,
+    forbidNonWhitelisted: true,
+  });
+  const passar = (value: unknown) =>
+    pipe.transform(value, { type: 'body', metatype: RenomearDispositivoDto });
+
+  it('aceita o nome que a tela manda', async () => {
+    await expect(passar({ nome: 'Totem 4' })).resolves.toMatchObject({
+      nome: 'Totem 4',
+    });
+  });
+
+  it('recusa sem nome, vazio, longo demais ou com campo a mais', async () => {
+    for (const corpo of [
+      {},
+      { nome: '' },
+      { nome: 'x'.repeat(121) },
+      { nome: 'Totem 4', pointDeviceId: 'outra' },
+    ]) {
+      await expect(passar(corpo)).rejects.toBeInstanceOf(BadRequestException);
+    }
   });
 });
 

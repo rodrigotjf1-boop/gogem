@@ -1,10 +1,19 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { DispositivoService } from './dispositivo.service';
 import { CreateDispositivoDto } from './dto/create-dispositivo.dto';
+import { RenomearDispositivoDto } from './dto/renomear-dispositivo.dto';
 
 /**
  * Admin de dispositivos (totens) — issue #12.1. Todas as rotas exigem gerente
@@ -32,6 +41,15 @@ export class DispositivoController {
   @ApiOkResponse({ description: 'Dispositivos do tenant (sem o token).' })
   list() {
     return this.dispositivos.list();
+  }
+
+  @Patch(':id')
+  @ApiOkResponse({
+    description:
+      'Renomeia o totem (só o nome do painel; o pareamento e a maquininha ficam).',
+  })
+  renomear(@Param('id') id: string, @Body() dto: RenomearDispositivoDto) {
+    return this.dispositivos.renomear(id, dto.nome);
   }
 
   @Post(':id/revogar')
