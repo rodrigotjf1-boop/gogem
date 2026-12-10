@@ -1,4 +1,3 @@
-import { Badge } from '@/components/ui/badge';
 import type { Produto } from '@/lib/catalogo';
 import type { BaseDoGif, CriacaoNaTela } from '@/lib/criar-com-ia';
 import { cn } from '@/lib/utils';
@@ -6,43 +5,7 @@ import { hora } from './estado';
 
 export type AbaDaBase = 'produto' | 'criacao' | 'carrossel';
 
-const opcao = (ativo: boolean) =>
-  cn(
-    'flex flex-col items-start gap-1 rounded-md border p-3 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
-    ativo ? 'border-primary bg-primary/15' : 'border-input',
-  );
-
-/**
- * "1 · Como fazer o vídeo" (G2). Nesta fase só o movimento simples (GIF, sem IA e sem franquia); o
- * vídeo pela IA e o vídeo da loja chegam na fase seguinte (G3) e aparecem desligados, com o aviso.
- */
-export function SecaoComo() {
-  return (
-    <section className="space-y-3" aria-labelledby="ci-hv1">
-      <h3 id="ci-hv1" className="font-display font-semibold">
-        1 · Como fazer o vídeo
-      </h3>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <button type="button" className={opcao(false)} disabled aria-pressed={false}>
-          <b>Animar com IA</b>
-          <span className="text-xs text-muted-foreground">Uma foto vira um vídeo de 4 a 8 s.</span>
-          <Badge variant="muted">em breve</Badge>
-        </button>
-        <button type="button" className={opcao(true)} aria-pressed>
-          <b>Movimento simples</b>
-          <span className="text-xs text-muted-foreground">GIF de 3 s: aproximação e brilho.</span>
-          <Badge variant="success">grátis</Badge>
-        </button>
-        <button type="button" className={opcao(false)} disabled aria-pressed={false}>
-          <b>Vídeo da loja</b>
-          <span className="text-xs text-muted-foreground">Um vídeo seu, ajustado ao totem.</span>
-          <Badge variant="muted">em breve</Badge>
-        </button>
-      </div>
-    </section>
-  );
-}
-
+/** "2 · A imagem de partida": uma só, do catálogo, criada com IA ou do carrossel salvo (GIF e vídeo pela IA). */
 export function SecaoBase({
   aba,
   onAba,
@@ -51,6 +14,7 @@ export function SecaoBase({
   produtos,
   criadas,
   carrossel,
+  gif,
 }: {
   aba: AbaDaBase;
   onAba: (a: AbaDaBase) => void;
@@ -59,6 +23,8 @@ export function SecaoBase({
   produtos: Produto[];
   criadas: CriacaoNaTela[];
   carrossel: { url: string; titulo: string }[];
+  /** O movimento simples (a nota muda: o GIF mexe só a câmera). */
+  gif: boolean;
 }) {
   const igual = (b: BaseDoGif) =>
     !!base &&
@@ -137,7 +103,9 @@ export function SecaoBase({
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        O GIF mexe só a câmera e passa um brilho: o produto fica igual.
+        {gif
+          ? 'O GIF mexe só a câmera e passa um brilho: o produto fica igual.'
+          : 'O vídeo parte desta imagem, então o produto é o da loja.'}
       </p>
     </section>
   );

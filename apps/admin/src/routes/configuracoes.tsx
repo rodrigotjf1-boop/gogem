@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import { CriarComIa } from '@/components/criar-com-ia/criar-com-ia';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -381,23 +381,51 @@ function MidiasEditor({
             key={i}
             className="w-40 space-y-2 rounded-lg border border-border p-2"
           >
-            {m.url && (ehCriadaComIa(m.url) || !urlsSalvas.has(m.url)) && (
-              <div className="flex flex-wrap gap-1">
-                {ehCriadaComIa(m.url) && <Badge variant="neutral">IA</Badge>}
-                {!urlsSalvas.has(m.url) && (
-                  <Badge variant="outline">Não salva</Badge>
-                )}
+            {m.url &&
+              (ehCriadaComIa(m.url) ||
+                !urlsSalvas.has(m.url) ||
+                m.tipo === 'video') && (
+                <div className="flex flex-wrap gap-1">
+                  {m.tipo === 'video' && <Badge variant="neutral">Vídeo</Badge>}
+                  {ehCriadaComIa(m.url) && <Badge variant="neutral">IA</Badge>}
+                  {!urlsSalvas.has(m.url) && (
+                    <Badge variant="outline">Não salva</Badge>
+                  )}
+                </div>
+              )}
+            {m.tipo === 'video' && m.video ? (
+              // o vídeo não se troca pelo quadro de imagem (a capa e o MP4 andam juntos): tira e cria outro
+              <div className="space-y-1">
+                <div className="relative size-24">
+                  <img
+                    src={m.url}
+                    alt={`Capa do vídeo do slide ${i + 1}`}
+                    className="size-24 rounded-lg border border-border object-cover"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Tirar o vídeo do slide ${i + 1}`}
+                    onClick={() => onChange(midias.filter((_, j) => j !== i))}
+                    className="absolute -right-2 -top-2 flex size-6 items-center justify-center rounded-full border border-border bg-card text-destructive shadow-sm hover:bg-destructive hover:text-destructive-foreground"
+                  >
+                    <X className="size-3.5" aria-hidden />
+                  </button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  No totem antigo, aparece a capa.
+                </p>
               </div>
+            ) : (
+              <ImageUploadTile
+                value={m.url || null}
+                onChange={(url) => {
+                  const novo = [...midias];
+                  if (url) novo[i] = { ...novo[i], url };
+                  else novo.splice(i, 1);
+                  onChange(novo);
+                }}
+              />
             )}
-            <ImageUploadTile
-              value={m.url || null}
-              onChange={(url) => {
-                const novo = [...midias];
-                if (url) novo[i] = { ...novo[i], url };
-                else novo.splice(i, 1);
-                onChange(novo);
-              }}
-            />
             {/* Legendas do slide (F3) — opcionais. */}
             <Input
               aria-label={`Chapéu do slide ${i + 1}`}

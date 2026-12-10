@@ -1,4 +1,10 @@
-import { FOTOS_MAX, type Formato, type Origem } from '@/lib/criar-com-ia';
+import {
+  FOTOS_MAX,
+  type DuracaoDoVideo,
+  type Encaixe,
+  type Formato,
+  type Origem,
+} from '@/lib/criar-com-ia';
 
 /** Uma foto escolhida no computador (só para esta criação: não entra no catálogo). */
 export interface FotoEscolhida {
@@ -38,6 +44,45 @@ export const ESTADO_INICIAL: EstadoDaImagem = {
   editado: false,
   sugestaoAoEditar: '',
   formato: null,
+};
+
+/** Como fazer o vídeo: animar com IA, o movimento simples (GIF) ou o vídeo da loja. */
+export type ComoFazerOVideo = 'ia' | 'gif' | 'seu';
+
+/** O vídeo escolhido no computador (só para esta criação). */
+export interface VideoEscolhido {
+  file: File;
+  url: string;
+  erro: string | null;
+  /** A duração lida do arquivo; null = ainda lendo. */
+  segundos: number | null;
+}
+
+/** O que a pessoa montou na aba Vídeo (a imagem de partida fica fora: é a mesma do GIF). */
+export interface EstadoDoVideo {
+  como: ComoFazerOVideo;
+  detalhes: string[];
+  texto: string;
+  editado: boolean;
+  sugestaoAoEditar: string;
+  duracao: DuracaoDoVideo;
+  arquivo: VideoEscolhido | null;
+  inicio: number;
+  fim: number;
+  encaixe: Encaixe;
+}
+
+export const VIDEO_INICIAL: EstadoDoVideo = {
+  como: 'ia',
+  detalhes: [],
+  texto: '',
+  editado: false,
+  sugestaoAoEditar: '',
+  duracao: 6,
+  arquivo: null,
+  inicio: 0,
+  fim: 6,
+  encaixe: 'preencher',
 };
 
 /** As fotos que vão no pedido, contando a referência do carrossel (até 3). */

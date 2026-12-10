@@ -10,24 +10,40 @@ import { Gaveta } from '@/components/ui/gaveta';
 import type { DescansoMidia } from '@/lib/aparencia';
 import { useProdutos } from '@/lib/catalogo';
 import {
+  DURACOES,
+  PEDIDO_DE_VIDEO_MAX,
+  TRECHO_MIN_SEGUNDOS,
+  VIDEO_MAX_SEGUNDOS,
+  estaNoCarrossel,
+  imagemDaCriacao,
   legendaSugerida,
   limiteDoPedido,
   montarPedido,
+  montarPedidoDeVideo,
+  motivoDoVideoDaLoja,
+  motivoDoVideoIa,
   novaChave,
   problemaDaFoto,
+  problemaDoVideo,
   recusaDe,
   situacaoDaGaveta,
   temaDe,
+  trechoInicial,
+  useAjustarVideoDaLoja,
   useCriacoes,
   useCriarGif,
   useCriarImagem,
+  useCriarVideo,
   useDescartarCriacao,
   type BaseDoGif,
   type CriacaoNaTela,
+  type DuracaoDoVideo,
   type Legenda,
   type MotivoDaRecusa,
   type Origem,
   type PedidoDeImagem,
+  type PedidoDeVideo,
+  type PedidoDeVideoDaLoja,
   type SituacaoDaGaveta,
 } from '@/lib/criar-com-ia';
 import {
@@ -36,14 +52,18 @@ import {
   type SituacaoDoGraph,
 } from '@/lib/graph';
 import { cn } from '@/lib/utils';
-import { Criadas } from './criadas';
+import { CRIANDO, Criadas } from './criadas';
 import {
   ESTADO_INICIAL,
+  VIDEO_INICIAL,
   fotosDoPedido,
+  type ComoFazerOVideo,
   type EstadoDaImagem,
+  type EstadoDoVideo,
   type FotoEscolhida,
+  type VideoEscolhido,
 } from './estado';
-import { SecaoBase, SecaoComo, type AbaDaBase } from './secoes-gif';
+import { SecaoBase, type AbaDaBase } from './secoes-gif';
 import {
   SecaoFormato,
   SecaoLegenda,
@@ -51,6 +71,13 @@ import {
   SecaoPedido,
   SecaoReferencia,
 } from './secoes-imagem';
+import {
+  SecaoComo,
+  SecaoDuracao,
+  SecaoFormatoDoVideo,
+  SecaoMovimento,
+  SecaoVideoDaLoja,
+} from './secoes-video';
 
 interface Props {
   /** O estilo do totem em uso (o da tela, ainda não salvo). */
@@ -101,7 +128,9 @@ function CriarComIaDoGerente(props: Props) {
 
 type Pedido =
   | { tipo: 'imagem'; dados: PedidoDeImagem; fotos: File[] }
-  | { tipo: 'gif'; base: BaseDoGif; chave: string };
+  | { tipo: 'gif'; base: BaseDoGif; chave: string }
+  | { tipo: 'video'; dados: PedidoDeVideo }
+  | { tipo: 'loja'; dados: PedidoDeVideoDaLoja; video: File };
 
 const REPETE: MotivoDaRecusa[] = ['graph', 'ocupado', 'criando'];
 const LE_A_SITUACAO: MotivoDaRecusa[] = ['franquia', 'ligacao', 'permissao'];
@@ -126,14 +155,20 @@ function CriarComIaDisponivel({
   const produtos = React.useMemo(() => produtosQ.data ?? [], [produtosQ.data]);
   const criarImagem = useCriarImagem();
   const criarGif = useCriarGif();
+  const criarVideo = useCriarVideo();
+  const ajustarVideo = useAjustarVideoDaLoja();
   const descartar = useDescartarCriacao();
   const t = temaDe(tema);
+  const formatoDaLoja: '9:16' | '1:1' = t.formato === '1:1' ? '1:1' : '9:16';
 
   const [aberta, setAberta] = React.useState(false);
   const abertaRef = React.useRef(aberta);
   abertaRef.current = aberta;
+  const avisoRef = React.useRef(onAviso);
+  avisoRef.current = onAviso;
   const [modo, setModo] = React.useState<'imagem' | 'video'>('imagem');
   const [img, setImg] = React.useState<EstadoDaImagem>(ESTADO_INICIAL);
+  const [vid, setVid] = React.useState<EstadoDoVideo>(VIDEO_INICIAL);
   const [legenda, setLegenda] = React.useState<Legenda | null>(null);
   const [base, setBase] = React.useState<BaseDoGif | null>(null);
   const [aba, setAba] = React.useState<AbaDaBase>('produto');
@@ -146,18 +181,46 @@ function CriarComIaDisponivel({
   const [dica, setDica] = React.useState<string | null>(null);
   const [confirmar, setConfirmar] = React.useState<CriacaoNaTela | null>(null);
 
-  // as prévias das fotos escolhidas saem da memória quando a tela sai
+  // as prévias das fotos e do vídeo escolhidos saem da memória quando a tela sai
   const fotosRef = React.useRef<FotoEscolhida[]>([]);
   fotosRef.current = img.ups;
+  const videoRef = React.useRef<VideoEscolhido | null>(null);
+  videoRef.current = vid.arquivo;
   React.useEffect(
-    () => () => fotosRef.current.forEach((u) => URL.revokeObjectURL(u.url)),
+    () => () => {
+      fotosRef.current.forEach((u) => URL.revokeObjectURL(u.url));
+      if (videoRef.current) URL.revokeObjectURL(videoRef.current.url);
+    },
     [],
   );
+
+  // o vídeo roda no DMS Graph depois da resposta: quando termina (a lista relida mostra), avisa —
+  // com a gaveta fechada, na frase abaixo do carrossel
+  const acompanhando = React.useRef(new Set<string>());
+  React.useEffect(() => {
+    if (!criacoesQ.data) return;
+    for (const c of criacoesQ.data.criacoes) {
+      if (c.situacao === 'criando') {
+        acompanhando.current.add(c.id);
+        continue;
+      }
+      if (!acompanhando.current.delete(c.id)) continue;
+      setAtualId(c.id);
+      if (abertaRef.current) continue;
+      avisoRef.current(
+        c.situacao === 'feita'
+          ? 'O vídeo ficou pronto: está em "Criar com IA" › Criadas com IA.'
+          : 'O vídeo não ficou pronto: abra "Criar com IA" para ver o motivo.',
+      );
+    }
+  }, [criacoesQ.data]);
 
   const mudar = (p: Partial<EstadoDaImagem>) => {
     setDica(null);
     setImg((e) => ({ ...e, ...p }));
   };
+  const mudarVideo = (p: Partial<EstadoDoVideo>) =>
+    setVid((e) => ({ ...e, ...p }));
 
   // ── o que vem do catálogo e do carrossel ──
   const escolhidos = img.sel
@@ -177,16 +240,36 @@ function CriarComIaDisponivel({
   const texto = img.editado ? img.texto : sugestao;
   const formato = img.formato ?? t.formato;
 
+  // ── o vídeo: a forma que não pode agora cai no movimento simples ──
+  const motivoIa = motivoDoVideoIa(gav);
+  const motivoLoja = motivoDoVideoDaLoja(gav);
+  const como: ComoFazerOVideo =
+    (vid.como === 'ia' && motivoIa) || (vid.como === 'seu' && motivoLoja)
+      ? 'gif'
+      : vid.como;
+  const produtoDaBase =
+    base?.tipo === 'produto'
+      ? (produtos.find((p) => p.id === base.id) ?? null)
+      : null;
+  const sugestaoDoVideo = montarPedidoDeVideo({
+    tema,
+    duracao: vid.duracao,
+    produto: produtoDaBase,
+    detalhes: vid.detalhes,
+  });
+  const textoDoVideo = vid.editado ? vid.texto : sugestaoDoVideo;
+  const franquiaVideo = gav.tipo === 'ligado' ? gav.franquiaVideo : null;
+
   const produtoDaLegenda =
     modo === 'imagem'
       ? img.origem === 'upload'
         ? null
         : (escolhidos[0] ?? null)
-      : base?.tipo === 'produto'
-        ? (produtos.find((p) => p.id === base.id) ?? null)
-        : null;
+      : como === 'seu'
+        ? null
+        : produtoDaBase;
   const midiaDaBase =
-    modo === 'video' && base?.tipo === 'carrossel'
+    modo === 'video' && como !== 'seu' && base?.tipo === 'carrossel'
       ? salvas.find((m) => m.url === base.url)
       : undefined;
   const legendaAtual: Legenda =
@@ -200,15 +283,33 @@ function CriarComIaDisponivel({
       : legendaSugerida(tema, produtoDaLegenda));
 
   // ── as criadas ──
-  const feitas = criacoes.filter((c) => c.situacao === 'feita' && c.url);
-  const usadas = new Set(midias.map((m) => m.url));
-  const pendentes = feitas.filter((c) => !usadas.has(c.url as string)).length;
+  const visiveis = criacoes.filter(
+    (c) =>
+      (c.situacao === 'feita' && !!imagemDaCriacao(c)) ||
+      c.situacao === 'falhou',
+  );
+  const feitas = visiveis.filter((c) => c.situacao === 'feita');
+  const usada = (c: CriacaoNaTela) => estaNoCarrossel(c, midias);
+  const pendentes = feitas.filter((c) => !usada(c)).length;
   const atual =
-    feitas.find((c) => c.id === atualId) ??
-    feitas.find((c) => !usadas.has(c.url as string)) ??
+    visiveis.find((c) => c.id === atualId) ??
+    feitas.find((c) => !usada(c)) ??
     feitas[0] ??
+    visiveis[0] ??
     null;
-  const criando = criarImagem.isPending || criarGif.isPending;
+  const mensagemCriando = criarImagem.isPending
+    ? CRIANDO.imagem
+    : criarGif.isPending
+      ? CRIANDO.gif
+      : criarVideo.isPending
+        ? CRIANDO.videoIa
+        : ajustarVideo.isPending
+          ? CRIANDO.videoDaLoja
+          : null;
+  const criando = mensagemCriando !== null;
+  const videoNoGraph = criacoes.some(
+    (c) => c.tipo === 'video' && c.situacao === 'criando',
+  );
 
   // ── criar ──
   function tratarErro(e: unknown) {
@@ -222,6 +323,11 @@ function CriarComIaDisponivel({
 
   function pronto(r: { criacao: CriacaoNaTela }) {
     setAtualId(r.criacao.id);
+    // o vídeo volta "criando": o aviso sai quando a lista mostrar o fim
+    if (r.criacao.situacao === 'criando') {
+      acompanhando.current.add(r.criacao.id);
+      return;
+    }
     if (!abertaRef.current)
       onAviso('Ficou pronto: está em "Criar com IA" › Criadas com IA.');
   }
@@ -229,21 +335,44 @@ function CriarComIaDisponivel({
   function enviar(p: Pedido) {
     setUltimo(p);
     setErro(null);
+    const fim = { onSuccess: pronto, onError: tratarErro };
     if (p.tipo === 'imagem')
-      criarImagem.mutate(
-        { dados: p.dados, fotos: p.fotos },
-        { onSuccess: pronto, onError: tratarErro },
-      );
-    else
-      criarGif.mutate(
-        { base: p.base, chave: p.chave },
-        { onSuccess: pronto, onError: tratarErro },
-      );
+      criarImagem.mutate({ dados: p.dados, fotos: p.fotos }, fim);
+    else if (p.tipo === 'gif')
+      criarGif.mutate({ base: p.base, chave: p.chave }, fim);
+    else if (p.tipo === 'video') criarVideo.mutate(p.dados, fim);
+    else ajustarVideo.mutate({ dados: p.dados, video: p.video }, fim);
   }
 
   function criar() {
     if (modo === 'video') {
-      if (base) enviar({ tipo: 'gif', base, chave: novaChave() });
+      if (como === 'seu') {
+        if (!vid.arquivo) return;
+        enviar({
+          tipo: 'loja',
+          dados: {
+            inicio: vid.inicio,
+            fim: vid.fim,
+            encaixe: vid.encaixe,
+            formato: formatoDaLoja,
+            chave: novaChave(),
+          },
+          video: vid.arquivo.file,
+        });
+        return;
+      }
+      if (!base) return;
+      if (como === 'ia')
+        enviar({
+          tipo: 'video',
+          dados: {
+            base,
+            pedido: textoDoVideo.trim(),
+            duracao: vid.duracao,
+            chave: novaChave(),
+          },
+        });
+      else enviar({ tipo: 'gif', base, chave: novaChave() });
       return;
     }
     const dados: PedidoDeImagem = {
@@ -265,8 +394,28 @@ function CriarComIaDisponivel({
 
   function porQueNaoCria(): string | null {
     if (criando) return null;
-    if (modo === 'video')
-      return base ? null : 'Escolha a imagem de partida.';
+    if (modo === 'video') {
+      if (como === 'seu') {
+        const a = vid.arquivo;
+        if (!a) return 'Escolha um vídeo.';
+        if (a.erro) return 'Tire o vídeo com problema.';
+        if (a.segundos === null) return 'Lendo a duração…';
+        if (Math.round((vid.fim - vid.inicio) * 10) / 10 < TRECHO_MIN_SEGUNDOS)
+          return 'Escolha um trecho de ao menos 1 s.';
+        return null;
+      }
+      if (!base) return 'Escolha a imagem de partida.';
+      if (como === 'gif') return null;
+      if (
+        franquiaVideo &&
+        franquiaVideo.usados + vid.duracao > franquiaVideo.total
+      )
+        return 'Faltam segundos na franquia do mês.';
+      if (!textoDoVideo.trim()) return 'Escreva o pedido.';
+      if (textoDoVideo.trim().length > PEDIDO_DE_VIDEO_MAX)
+        return `O pedido passa de ${PEDIDO_DE_VIDEO_MAX.toLocaleString('pt-BR')} letras.`;
+      return null;
+    }
     if (img.origem === 'catalogo' && !img.sel.length)
       return 'Escolha ao menos um produto com foto.';
     if (img.origem === 'upload' && !img.ups.length)
@@ -344,13 +493,57 @@ function CriarComIaDisponivel({
     mudar({ ups: img.ups.filter((x) => x.id !== id) });
   }
 
+  // ── o vídeo da loja ──
+  function onVideo(f: File) {
+    if (vid.arquivo) URL.revokeObjectURL(vid.arquivo.url);
+    mudarVideo({
+      arquivo: {
+        file: f,
+        url: URL.createObjectURL(f),
+        erro: problemaDoVideo(f),
+        segundos: null,
+      },
+      inicio: 0,
+      fim: 0,
+    });
+  }
+
+  function onTirarVideo() {
+    if (vid.arquivo) URL.revokeObjectURL(vid.arquivo.url);
+    mudarVideo({ arquivo: null, inicio: 0, fim: 0 });
+  }
+
+  /** A duração que o navegador leu (só vale para o vídeo que ainda está escolhido). */
+  function onDuracaoLida(url: string, s: number) {
+    setVid((e) => {
+      const a = e.arquivo;
+      if (!a || a.url !== url || a.segundos !== null || a.erro) return e;
+      if (!Number.isFinite(s) || s <= 0)
+        return {
+          ...e,
+          arquivo: {
+            ...a,
+            erro: 'Não deu para ler a duração deste vídeo. Envie em MP4.',
+          },
+        };
+      if (s > VIDEO_MAX_SEGUNDOS)
+        return {
+          ...e,
+          arquivo: { ...a, segundos: s, erro: 'Passa de 3 minutos' },
+        };
+      return { ...e, arquivo: { ...a, segundos: s }, ...trechoInicial(s) };
+    });
+  }
+
   // ── usar e descartar ──
   function usar(c: CriacaoNaTela) {
-    if (!c.url) return;
+    const capa = imagemDaCriacao(c);
+    if (!capa || (c.tipo === 'video' && !c.url)) return;
     const l = legendaAtual;
     onUsar({
-      url: c.url,
-      tipo: c.tipo === 'gif' ? 'gif' : 'imagem',
+      url: capa,
+      tipo: c.tipo === 'video' ? 'video' : c.tipo === 'gif' ? 'gif' : 'imagem',
+      ...(c.tipo === 'video' ? { video: c.url as string } : {}),
       ...(l.kicker.trim() ? { kicker: l.kicker.trim() } : {}),
       ...(l.titulo.trim() ? { titulo: l.titulo.trim() } : {}),
       ...(l.subtitulo.trim() ? { subtitulo: l.subtitulo.trim() } : {}),
@@ -359,33 +552,39 @@ function CriarComIaDisponivel({
       'Mídia no fim do carrossel. Clique em "Salvar aparência" para os totens receberem.',
     );
     setLegenda(null);
-    const prox = feitas.find(
-      (x) => x.id !== c.id && !usadas.has(x.url as string),
-    );
+    const prox = feitas.find((x) => x.id !== c.id && !usada(x));
     if (prox) setAtualId(prox.id);
     else setAberta(false);
   }
 
   // ── o desenho ──
   const pres = s.podeLigar;
-  const estadoDoQuadro = criando
-    ? modo === 'video'
+  const estadoDoQuadro = criarImagem.isPending
+    ? 'Criando uma imagem…'
+    : criarGif.isPending
       ? 'Criando um movimento…'
-      : 'Criando uma imagem…'
-    : gav.tipo === 'nao'
-      ? 'Ligue o DMS Graph para usar'
-      : gav.tipo === 'semperm'
-        ? 'Falta permissão no DMS Graph'
-        : gav.imagem === 'semfranq'
-          ? 'Sem franquia de imagens'
-          : gav.imagem === 'esgotada'
-            ? 'As imagens do mês acabaram'
-            : 'Imagem ou GIF';
+      : ajustarVideo.isPending
+        ? 'Ajustando o vídeo…'
+        : criarVideo.isPending || videoNoGraph
+          ? 'Criando um vídeo…'
+          : gav.tipo === 'nao'
+            ? 'Ligue o DMS Graph para usar'
+            : gav.tipo === 'semperm'
+              ? 'Falta permissão no DMS Graph'
+              : gav.imagem === 'semfranq'
+                ? 'Sem franquia de imagens'
+                : gav.imagem === 'esgotada'
+                  ? 'As imagens do mês acabaram'
+                  : 'Imagem ou vídeo';
 
   const subtitulo =
-    modo === 'video'
-      ? `Tema em uso: ${t.nome} · movimento simples (GIF)`
-      : `Tema em uso: ${t.nome} · ${formato === '1:1' ? 'quadrado (1:1)' : 'vertical (9:16)'}`;
+    modo === 'imagem'
+      ? `Tema em uso: ${t.nome} · ${formato === '1:1' ? 'quadrado (1:1)' : 'vertical (9:16)'}`
+      : como === 'gif'
+        ? `Tema em uso: ${t.nome} · movimento simples (GIF)`
+        : como === 'ia'
+          ? `Tema em uso: ${t.nome} · vídeo vertical (9:16)`
+          : `Tema em uso: ${t.nome} · vídeo ${formatoDaLoja === '1:1' ? 'quadrado (1:1)' : 'vertical (9:16)'}`;
 
   const bloqueioGeral = gav.tipo === 'nao' || gav.tipo === 'semperm';
   const bloqueioDaImagem =
@@ -393,7 +592,9 @@ function CriarComIaDisponivel({
   const porQue = porQueNaoCria();
   const rotulo =
     modo === 'video'
-      ? 'Criar movimento'
+      ? { ia: 'Criar vídeo', gif: 'Criar movimento', seu: 'Ajustar vídeo' }[
+          como
+        ]
       : feitas.some((c) => c.tipo === 'imagem')
         ? 'Criar outra'
         : 'Criar imagem';
@@ -401,7 +602,13 @@ function CriarComIaDisponivel({
   const rodape = (
     <div className="space-y-3">
       {!bloqueioGeral && (
-        <Franquia modo={modo} gav={gav} bloqueada={!!bloqueioDaImagem} />
+        <Franquia
+          modo={modo}
+          como={como}
+          duracao={vid.duracao}
+          gav={gav}
+          bloqueada={!!bloqueioDaImagem}
+        />
       )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {!bloqueioGeral &&
@@ -436,8 +643,7 @@ function CriarComIaDisponivel({
   const criadas = (
     <Criadas
       criacoes={criacoes}
-      criando={criando}
-      modo={modo}
+      mensagemCriando={mensagemCriando}
       atual={atual}
       onEscolher={setAtualId}
       tema={tema}
@@ -566,21 +772,66 @@ function CriarComIaDisponivel({
             ) : (
               <>
                 {criadas}
-                <SecaoComo />
-                <SecaoBase
-                  aba={aba}
-                  onAba={setAba}
-                  base={base}
-                  onBase={(b) => {
-                    setBase(b);
+                <SecaoComo
+                  como={como}
+                  onComo={(c) => {
+                    mudarVideo({ como: c });
                     setErro(null);
                   }}
-                  produtos={produtos}
-                  criadas={criacoes}
-                  carrossel={referencias}
+                  motivoIa={motivoIa}
+                  motivoLoja={motivoLoja}
                 />
+                {como === 'seu' ? (
+                  <SecaoVideoDaLoja
+                    v={vid}
+                    mudar={mudarVideo}
+                    formato={formatoDaLoja}
+                    onArquivo={onVideo}
+                    onTirar={onTirarVideo}
+                    onDuracaoLida={onDuracaoLida}
+                  />
+                ) : (
+                  <SecaoBase
+                    aba={aba}
+                    onAba={setAba}
+                    base={base}
+                    onBase={(b) => {
+                      setBase(b);
+                      setErro(null);
+                    }}
+                    produtos={produtos}
+                    criadas={criacoes}
+                    carrossel={referencias}
+                    gif={como === 'gif'}
+                  />
+                )}
+                {como === 'ia' && (
+                  <>
+                    <SecaoMovimento
+                      v={vid}
+                      mudar={mudarVideo}
+                      sugestao={sugestaoDoVideo}
+                      tema={tema}
+                    />
+                    <SecaoDuracao
+                      duracao={vid.duracao}
+                      onDuracao={(d: DuracaoDoVideo) =>
+                        mudarVideo({ duracao: d })
+                      }
+                      resta={
+                        franquiaVideo
+                          ? Math.max(
+                              0,
+                              franquiaVideo.total - franquiaVideo.usados,
+                            )
+                          : null
+                      }
+                    />
+                    <SecaoFormatoDoVideo tema={tema} />
+                  </>
+                )}
                 <SecaoLegenda
-                  numero={3}
+                  numero={como === 'ia' ? 6 : 3}
                   legenda={legendaAtual}
                   onLegenda={setLegenda}
                   tema={tema}
@@ -593,17 +844,11 @@ function CriarComIaDisponivel({
 
       <ConfirmDialog
         aberto={!!confirmar}
-        titulo={
-          confirmar?.tipo === 'gif'
-            ? 'Descartar este GIF?'
-            : 'Descartar esta imagem?'
+        titulo={confirmar ? tituloDoDescarte(confirmar) : ''}
+        descricao={confirmar ? descricaoDoDescarte(confirmar) : ''}
+        rotuloConfirmar={
+          confirmar?.situacao === 'falhou' ? 'Tirar' : 'Descartar'
         }
-        descricao={
-          confirmar?.tipo === 'gif'
-            ? 'Não volta, mas não gastou franquia.'
-            : 'Já contou na franquia deste mês e não volta.'
-        }
-        rotuloConfirmar="Descartar"
         onConfirmar={async () => {
           if (!confirmar) return;
           await descartar.mutateAsync(confirmar.id);
@@ -613,6 +858,27 @@ function CriarComIaDisponivel({
       />
     </>
   );
+}
+
+function tituloDoDescarte(c: CriacaoNaTela): string {
+  if (c.tipo === 'video')
+    return c.situacao === 'falhou'
+      ? 'Tirar este vídeo da lista?'
+      : 'Descartar este vídeo?';
+  return c.tipo === 'gif' ? 'Descartar este GIF?' : 'Descartar esta imagem?';
+}
+
+function descricaoDoDescarte(c: CriacaoNaTela): string {
+  if (c.tipo === 'video') {
+    if (c.situacao === 'falhou')
+      return 'O vídeo não ficou pronto e não contou na franquia.';
+    return c.contaNaFranquia
+      ? 'Já contou na franquia de vídeo deste mês e não volta.'
+      : 'Não volta, mas não gastou franquia.';
+  }
+  return c.tipo === 'gif'
+    ? 'Não volta, mas não gastou franquia.'
+    : 'Já contou na franquia deste mês e não volta.';
 }
 
 function Bloqueio({
@@ -637,7 +903,7 @@ function Bloqueio({
   const m = {
     nao: [
       'O DMS Graph ainda não está ligado ao GoGeM',
-      'Para criar imagens com IA, o presidente liga o GoGeM ao DMS Graph da empresa. Enquanto não estiver ligado, nada é criado nem cobrado.',
+      'Para criar imagens e vídeos com IA, o presidente liga o GoGeM ao DMS Graph da empresa. Enquanto não estiver ligado, nada é criado nem cobrado.',
       ir('Ligar em Integrações'),
     ],
     semperm: [
@@ -647,14 +913,14 @@ function Bloqueio({
     ],
     semfranq: [
       'A empresa ainda não tem franquia de imagens',
-      'O DMS Graph está ligado, mas a franquia de imagens da empresa não foi liberada. Quem libera é a DMS: fale com o suporte. O GIF continua, na aba "Vídeo".',
+      'O DMS Graph está ligado, mas a franquia de imagens da empresa não foi liberada. Quem libera é a DMS: fale com o suporte. O GIF e o vídeo da loja continuam, na aba "Vídeo".',
       null,
     ],
     esgotada: [
       total
         ? `As ${total} imagens deste mês já foram criadas`
         : 'As imagens deste mês já foram criadas',
-      'A franquia renova no dia 1º do mês que vem. O que já está no carrossel continua nos totens; as criadas e não usadas continuam abaixo; o GIF continua, na aba "Vídeo".',
+      'A franquia renova no dia 1º do mês que vem. O que já está no carrossel continua nos totens; as criadas e não usadas continuam abaixo; o GIF e o vídeo da loja continuam, na aba "Vídeo".',
       null,
     ],
   }[tipo] as [string, string, React.ReactNode];
@@ -721,19 +987,26 @@ function CaixaDeErro({
 
 function Franquia({
   modo,
+  como,
+  duracao,
   gav,
   bloqueada,
 }: {
   modo: 'imagem' | 'video';
+  como: ComoFazerOVideo;
+  duracao: DuracaoDoVideo;
   gav: SituacaoDaGaveta;
   bloqueada: boolean;
 }) {
-  if (modo === 'video')
+  if (modo === 'video' && como !== 'ia')
     return (
       <p className="text-xs text-muted-foreground">
-        Sem IA e sem franquia: o GIF sai em poucos segundos.
+        {como === 'gif'
+          ? 'Sem IA e sem franquia: o GIF sai em poucos segundos.'
+          : 'Sem IA e sem franquia: o DMS Graph corta, ajusta e comprime.'}
       </p>
     );
+  if (modo === 'video') return <FranquiaDeVideo gav={gav} duracao={duracao} />;
   if (gav.tipo !== 'ligado' || bloqueada) return null;
   const f = gav.franquia;
   if (!f)
@@ -771,6 +1044,53 @@ function Franquia({
         Cada imagem conta 1 (cerca de R$ 0,30). Recusada ou com falha não
         conta.
       </p>
+    </div>
+  );
+}
+
+/** Os segundos de vídeo do mês (a franquia de vídeo conta em segundos) e o preço deste vídeo. */
+function FranquiaDeVideo({
+  gav,
+  duracao,
+}: {
+  gav: SituacaoDaGaveta;
+  duracao: DuracaoDoVideo;
+}) {
+  const preco = DURACOES.find((d) => d.segundos === duracao)?.preco;
+  const este = `Este vídeo: ${duracao} s, cerca de R$ ${preco}. Recusado ou com falha não conta.`;
+  const f = gav.tipo === 'ligado' ? gav.franquiaVideo : null;
+  if (!f)
+    return (
+      <p className="text-xs text-muted-foreground">
+        Não deu para ler a franquia de vídeo agora: o DMS Graph confere ao
+        criar. {este}
+      </p>
+    );
+  const pct = Math.min(100, Math.round((f.usados / Math.max(1, f.total)) * 100));
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
+        <span>
+          <b>
+            {f.usados} de {f.total}
+          </b>{' '}
+          segundos de vídeo neste mês
+        </span>
+        <span className="text-muted-foreground">
+          franquia da empresa no DMS Graph
+        </span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label="Franquia de vídeo do mês"
+        aria-valuemin={0}
+        aria-valuemax={f.total}
+        aria-valuenow={f.usados}
+        className="h-2 overflow-hidden rounded-full bg-secondary"
+      >
+        <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="text-xs text-muted-foreground">{este}</p>
     </div>
   );
 }

@@ -13,7 +13,17 @@ import { server } from '@/test/msw/server';
 import { api } from '@/lib/api';
 import { clearToken, setToken } from '@/lib/auth-token';
 import { queryClient } from '@/lib/query';
-import { montarPedido, situacaoDaGaveta } from '@/lib/criar-com-ia';
+import {
+  ajustarTrecho,
+  criacoesKeys,
+  montarPedido,
+  montarPedidoDeVideo,
+  motivoDoVideoDaLoja,
+  motivoDoVideoIa,
+  problemaDoVideo,
+  situacaoDaGaveta,
+  trechoInicial,
+} from '@/lib/criar-com-ia';
 import type { SituacaoDoGraph } from '@/lib/graph';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1';
@@ -64,11 +74,14 @@ const PRODUTOS = [
 
 const PERMISSOES = ['imagens.editar', 'imagens.criar'];
 
+const COM_VIDEO = [...PERMISSOES, 'videos.criar', 'videos.ajustar'];
+
 function situacao(
   o: {
     ligado?: boolean;
     permissoes?: string[];
     franquia?: { usados: number; total: number } | null;
+    franquiaVideo?: { usados: number; total: number } | null;
     podeLigar?: boolean;
   } = {},
 ): SituacaoDoGraph {
@@ -95,7 +108,7 @@ function situacao(
           franquias: {
             imagem:
               o.franquia === undefined ? { usados: 3, total: 50 } : o.franquia,
-            video: null,
+            video: o.franquiaVideo ?? null,
           },
         }
       : null,
@@ -108,12 +121,71 @@ function criacao(o: Record<string, unknown> = {}) {
     tipo: 'imagem',
     situacao: 'feita',
     url: 'https://cdn.exemplo.com/t1/carrossel-ia/33333333.jpg',
+    capaUrl: null,
+    duracaoSegundos: null,
     formato: '9:16',
     pedido: 'Foto vertical em tela cheia.',
+    motivo: null,
+    contaNaFranquia: true,
     criadaEm: '2026-12-10T18:00:00.000Z',
     criadaPor: 'u1',
     ...o,
   };
+}
+
+const VIDEO_ID = '55555555-5555-4555-8555-555555555555';
+const MP4 = `https://cdn.exemplo.com/t1/carrossel-ia/${VIDEO_ID}.mp4`;
+const CAPA = `https://cdn.exemplo.com/t1/carrossel-ia/${VIDEO_ID}-capa.jpg`;
+
+/** O vídeo como a lista devolve: criando (sem arquivo) ou feito (o MP4 e a capa). */
+function video(o: Record<string, unknown> = {}) {
+  return criacao({
+    id: VIDEO_ID,
+    tipo: 'video',
+    situacao: 'criando',
+    url: null,
+    capaUrl: null,
+    duracaoSegundos: null,
+    pedido: 'Vídeo vertical de 8 segundos.',
+    ...o,
+  });
+}
+
+/** O formulário do vídeo da loja conferido na SAÍDA do cliente da API (ERR-056, como a imagem). */
+function espiarVideoDaLoja(
+  responder: (p: { dados: Record<string, unknown>; video: File }) => {
+    status?: number;
+    data: unknown;
+  },
+) {
+  return vi
+    .spyOn(api, 'post')
+    .mockImplementation(async (url: string, corpo?: unknown) => {
+      if (url !== '/graph/criacoes/video-da-loja')
+        throw new Error(`POST ${url}`);
+      const f = corpo as FormData;
+      const r = responder({
+        dados: JSON.parse(String(f.get('dados'))) as Record<string, unknown>,
+        video: f.get('video') as File,
+      });
+      const status = r.status ?? 200;
+      if (status >= 400)
+        throw Object.assign(new Error(`HTTP ${status}`), {
+          response: { status, data: r.data },
+        });
+      return { data: r.data };
+    });
+}
+
+/** O jsdom não lê vídeo: a duração entra como o navegador entregaria no `loadedmetadata`. */
+function duracaoLida(gaveta: HTMLElement, segundos: number) {
+  const el = gaveta.querySelector('video');
+  if (!el) throw new Error('sem o vídeo escolhido na gaveta');
+  Object.defineProperty(el, 'duration', {
+    value: segundos,
+    configurable: true,
+  });
+  fireEvent.loadedMetadata(el);
 }
 
 function montar(o: {
@@ -568,5 +640,428 @@ describe('Criar com IA · a gaveta', () => {
     await waitFor(() =>
       expect(apagada).toBe('33333333-3333-4333-8333-333333333333'),
     );
+  });
+});
+
+describe('Criar com IA · o vídeo (sem tela)', () => {
+  it('a sugestão do movimento: vertical, o produto da base, o movimento do tema e as regras fixas', () => {
+    const p = montarPedidoDeVideo({
+      tema: 'brasa',
+      duracao: 6,
+      produto: PRODUTOS[0],
+      detalhes: ['Fumaça subindo', 'Giro lento'],
+    });
+    expect(p).toContain(
+      'Vídeo vertical de 6 segundos, a partir da imagem enviada: a câmera se aproxima devagar do produto.',
+    );
+    expect(p).toContain('O produto é Lanche da casa (Pão, carne e queijo).');
+    expect(p).toContain('Fumaça subindo devagar por trás do produto.');
+    expect(p).toContain('Detalhes: fumaça subindo; giro lento.');
+    expect(p).toContain('Sem pessoas, sem letras e sem logotipos. Sem som.');
+    expect(p).toContain('para o vídeo repetir sem salto');
+    expect(p).not.toContain('quadrado');
+    // a base que não é do catálogo (criada ou do carrossel): o produto é o da imagem
+    const sem = montarPedidoDeVideo({
+      tema: 'neon',
+      duracao: 4,
+      produto: null,
+      detalhes: [],
+    });
+    expect(sem).toContain('Vídeo vertical de 4 segundos');
+    expect(sem).toContain('O produto é o da imagem.');
+    expect(sem).toContain('O neon rosa e ciano pulsa de leve');
+    expect(sem).not.toContain('Detalhes:');
+  });
+
+  it('o trecho do vídeo da loja: ao menos 1 s, até 15 s, dentro do vídeo', () => {
+    expect(trechoInicial(40)).toEqual({ inicio: 0, fim: 6 });
+    expect(trechoInicial(3.27)).toEqual({ inicio: 0, fim: 3.2 });
+    // puxar o fim para longe leva o começo junto (15 s no máximo)
+    expect(ajustarTrecho({ inicio: 0, fim: 6 }, 'fim', 30, 40)).toEqual({
+      inicio: 15,
+      fim: 30,
+    });
+    // puxar o começo para depois do fim deixa 1 s
+    expect(ajustarTrecho({ inicio: 0, fim: 6 }, 'inicio', 9, 40)).toEqual({
+      inicio: 5,
+      fim: 6,
+    });
+    // puxar o começo para trás com o trecho no máximo leva o fim junto
+    expect(ajustarTrecho({ inicio: 15, fim: 30 }, 'inicio', 2, 40)).toEqual({
+      inicio: 2,
+      fim: 17,
+    });
+    // nunca passa do fim do vídeo
+    expect(ajustarTrecho({ inicio: 0, fim: 6 }, 'fim', 12.5, 10)).toEqual({
+      inicio: 0,
+      fim: 10,
+    });
+  });
+
+  it('o arquivo do vídeo: o tipo e o tamanho antes de enviar', () => {
+    const mp4 = new File([new Uint8Array(10)], 'balcao.mp4', {
+      type: 'video/mp4',
+    });
+    expect(problemaDoVideo(mp4)).toBeNull();
+    expect(
+      problemaDoVideo(new File(['x'], 'a.mov', { type: 'video/quicktime' })),
+    ).toBeNull();
+    expect(
+      problemaDoVideo(new File(['x'], 'a.avi', { type: 'video/x-msvideo' })),
+    ).toBe('Não é MP4, MOV nem WebM');
+    const grande = new File([new Uint8Array(12 * 1024 * 1024 + 1)], 'b.mp4', {
+      type: 'video/mp4',
+    });
+    expect(problemaDoVideo(grande)).toBe('Passa de 12 MB');
+  });
+
+  it('a situação do vídeo: a permissão, a franquia em segundos e o vídeo da loja', () => {
+    const sem = situacaoDaGaveta(situacao());
+    expect(sem).toMatchObject({ videoIa: 'semperm', podeAjustarVideo: false });
+    expect(motivoDoVideoIa(sem)).toBe(
+      'Falta a permissão de criar vídeos: o presidente pede em Integrações › DMS Graph.',
+    );
+    expect(motivoDoVideoDaLoja(sem)).toBe(
+      'Falta a permissão de ajustar vídeos: o presidente pede em Integrações › DMS Graph.',
+    );
+    const semFranquia = situacaoDaGaveta(
+      situacao({ permissoes: COM_VIDEO, franquiaVideo: null }),
+    );
+    expect(semFranquia).toMatchObject({ videoIa: 'semfranq' });
+    expect(motivoDoVideoIa(semFranquia)).toBe(
+      'A franquia de vídeo da empresa não foi liberada.',
+    );
+    expect(motivoDoVideoDaLoja(semFranquia)).toBeNull();
+    const esgotada = situacaoDaGaveta(
+      situacao({
+        permissoes: COM_VIDEO,
+        franquiaVideo: { usados: 60, total: 60 },
+      }),
+    );
+    expect(motivoDoVideoIa(esgotada)).toBe('Os 60 segundos do mês acabaram.');
+    expect(
+      situacaoDaGaveta(
+        situacao({
+          permissoes: COM_VIDEO,
+          franquiaVideo: { usados: 10, total: 60 },
+        }),
+      ),
+    ).toMatchObject({ videoIa: 'ok', podeAjustarVideo: true });
+  });
+});
+
+describe('Criar com IA · o vídeo na gaveta', () => {
+  it('sem as permissões de vídeo: a IA e o vídeo da loja ficam desligados com o motivo; o GIF segue', async () => {
+    montar();
+    const gaveta = await abrirGaveta();
+    fireEvent.click(within(gaveta).getByRole('button', { name: 'Vídeo' }));
+    const ia = within(gaveta).getByRole('button', { name: /Animar com IA/ });
+    expect(ia).toBeDisabled();
+    expect(ia).toHaveTextContent('Falta a permissão de criar vídeos');
+    const loja = within(gaveta).getByRole('button', { name: /Vídeo da loja/ });
+    expect(loja).toBeDisabled();
+    expect(loja).toHaveTextContent('Falta a permissão de ajustar vídeos');
+    expect(
+      within(gaveta).getByRole('button', { name: /Movimento simples/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      within(gaveta).getByRole('button', { name: 'Criar movimento' }),
+    ).toBeInTheDocument();
+  });
+
+  it('anima com IA: a sugestão, os segundos da franquia, o vídeo que termina com a gaveta fechada e o carrossel com a capa e o MP4', async () => {
+    let corpo: Record<string, unknown> | null = null;
+    let salvo: Record<string, unknown> | null = null;
+    let lista: unknown[] = [];
+    montar({
+      graph: situacao({
+        permissoes: COM_VIDEO,
+        franquiaVideo: { usados: 10, total: 60 },
+      }),
+    });
+    server.use(
+      http.get(`${API}/graph/criacoes`, () =>
+        HttpResponse.json({ criacoes: lista }),
+      ),
+      http.post(`${API}/graph/criacoes/video`, async ({ request }) => {
+        corpo = (await request.json()) as Record<string, unknown>;
+        lista = [video({ pedido: corpo.pedido })];
+        return HttpResponse.json({
+          criacao: lista[0],
+          franquia: { usados: 18, total: 60 },
+        });
+      }),
+      http.put(`${API}/aparencia`, async ({ request }) => {
+        salvo = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...APARENCIA, ...salvo });
+      }),
+    );
+
+    const gaveta = await abrirGaveta();
+    fireEvent.click(within(gaveta).getByRole('button', { name: 'Vídeo' }));
+    expect(
+      within(gaveta).getByRole('button', { name: /Animar com IA/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(within(gaveta).getByText('10 de 60')).toBeInTheDocument();
+    expect(
+      within(gaveta).getByText(
+        'Este vídeo: 6 s, cerca de R$ 2,50. Recusado ou com falha não conta.',
+      ),
+    ).toBeInTheDocument();
+    const criar = within(gaveta).getByRole('button', { name: 'Criar vídeo' });
+    expect(criar).toBeDisabled();
+    expect(
+      within(gaveta).getByText('Escolha a imagem de partida.'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      await within(gaveta).findByRole('button', { name: /Lanche da casa/ }),
+    );
+    const pedido = within(gaveta).getByLabelText(
+      'Pedido',
+    ) as HTMLTextAreaElement;
+    expect(pedido.value).toContain('Vídeo vertical de 6 segundos');
+    expect(pedido.value).toContain(
+      'O produto é Lanche da casa (Pão, carne e queijo).',
+    );
+    fireEvent.click(within(gaveta).getByRole('button', { name: /8 segundos/ }));
+    expect(pedido.value).toContain('Vídeo vertical de 8 segundos');
+    fireEvent.click(
+      within(gaveta).getByRole('button', { name: 'Fumaça subindo' }),
+    );
+    expect(pedido.value).toContain('Detalhes: fumaça subindo.');
+
+    fireEvent.click(criar);
+    await waitFor(() => expect(corpo).not.toBeNull());
+    expect(corpo).toMatchObject({
+      base: { tipo: 'produto', id: PRODUTOS[0].id },
+      duracao: 8,
+      pedido: pedido.value,
+    });
+    expect(Object.keys(corpo!).sort()).toEqual([
+      'base',
+      'chave',
+      'duracao',
+      'pedido',
+    ]);
+    expect(String(corpo!.chave)).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    // a franquia anda pelo que o Graph disse; o vídeo segue criando lá
+    expect(await within(gaveta).findByText('18 de 60')).toBeInTheDocument();
+    expect(
+      await within(gaveta).findByText(/O DMS Graph está criando o vídeo\./),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Criando um vídeo…')).toBeInTheDocument();
+
+    // fecha a gaveta; o vídeo fica pronto no Graph e a lista relida mostra
+    fireEvent.click(
+      within(gaveta).getAllByRole('button', { name: 'Fechar' })[0],
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Criar com IA' }),
+      ).not.toBeInTheDocument(),
+    );
+    lista = [
+      video({
+        situacao: 'feita',
+        url: MP4,
+        capaUrl: CAPA,
+        duracaoSegundos: 8,
+        pedido: corpo!.pedido,
+      }),
+    ];
+    await queryClient.invalidateQueries({ queryKey: criacoesKeys.lista });
+    expect(
+      await screen.findByText(
+        'O vídeo ficou pronto: está em "Criar com IA" › Criadas com IA.',
+      ),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('1 para usar')).toBeInTheDocument();
+
+    const de_novo = await abrirGaveta();
+    expect(
+      within(de_novo).getByRole('button', {
+        name: /Vídeo pela IA, 8 s, de \d{2}:\d{2}/,
+      }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    const previa = within(de_novo).getByLabelText('Prévia do vídeo');
+    expect(previa).toHaveAttribute('src', MP4);
+    expect(previa).toHaveAttribute('poster', CAPA);
+    fireEvent.click(
+      within(de_novo).getByRole('button', { name: 'Usar no carrossel' }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Criar com IA' }),
+      ).not.toBeInTheDocument(),
+    );
+    // no carrossel: a capa no quadro, o selo "Vídeo" e nada de trocar a imagem
+    expect(screen.getByAltText('Capa do vídeo do slide 2')).toHaveAttribute(
+      'src',
+      CAPA,
+    );
+    expect(screen.getByText('Vídeo')).toBeInTheDocument();
+    expect(screen.queryByText('1 para usar')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar aparência' }));
+    await waitFor(() => expect(salvo).not.toBeNull());
+    expect(salvo!.descansoMidias).toEqual([
+      APARENCIA.descansoMidias[0],
+      {
+        url: CAPA,
+        tipo: 'video',
+        video: MP4,
+        kicker: 'Na brasa',
+        titulo: 'Lanche da casa',
+        subtitulo: 'Pão, carne e queijo',
+      },
+    ]);
+  });
+
+  it('o vídeo da loja: lê a duração, escolhe o trecho e o encaixe, e manda o arquivo com o formato do tema', async () => {
+    let n = 0;
+    const antes = { criar: URL.createObjectURL, soltar: URL.revokeObjectURL };
+    URL.createObjectURL = vi.fn(() => `blob:video-${n++}`);
+    URL.revokeObjectURL = vi.fn();
+    let enviado: { dados: Record<string, unknown>; video: File } | null = null;
+    let lista: unknown[] = [];
+    espiarVideoDaLoja((p) => {
+      enviado = p;
+      lista = [video({ contaNaFranquia: false, pedido: null })];
+      return { data: { criacao: lista[0], franquia: null } };
+    });
+    try {
+      montar({ graph: situacao({ permissoes: COM_VIDEO }) });
+      server.use(
+        http.get(`${API}/graph/criacoes`, () =>
+          HttpResponse.json({ criacoes: lista }),
+        ),
+      );
+      const gaveta = await abrirGaveta();
+      fireEvent.click(within(gaveta).getByRole('button', { name: 'Vídeo' }));
+      fireEvent.click(
+        within(gaveta).getByRole('button', { name: /Vídeo da loja/ }),
+      );
+      expect(
+        within(gaveta).getByText(
+          'Sem IA e sem franquia: o DMS Graph corta, ajusta e comprime.',
+        ),
+      ).toBeInTheDocument();
+      const ajustar = within(gaveta).getByRole('button', {
+        name: 'Ajustar vídeo',
+      });
+      expect(ajustar).toBeDisabled();
+      expect(within(gaveta).getByText('Escolha um vídeo.')).toBeInTheDocument();
+
+      // longo demais: o motivo aparece e trava
+      const campo = within(gaveta).getByLabelText(/Escolher vídeo/);
+      const longo = new File([new Uint8Array(2048)], 'festa.mp4', {
+        type: 'video/mp4',
+      });
+      fireEvent.change(campo, { target: { files: [longo] } });
+      expect(
+        await within(gaveta).findByText(/lendo a duração…/),
+      ).toBeInTheDocument();
+      expect(within(gaveta).getByText('Lendo a duração…')).toBeInTheDocument();
+      duracaoLida(gaveta, 200);
+      expect(
+        await within(gaveta).findByText('Passa de 3 minutos'),
+      ).toBeInTheDocument();
+      expect(
+        within(gaveta).getByText('Tire o vídeo com problema.'),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        within(gaveta).getByRole('button', { name: 'Tirar o vídeo festa.mp4' }),
+      );
+
+      const bom = new File([new Uint8Array(4096)], 'balcao.mp4', {
+        type: 'video/mp4',
+      });
+      fireEvent.change(campo, { target: { files: [bom] } });
+      await within(gaveta).findByText('balcao.mp4');
+      duracaoLida(gaveta, 40);
+      expect(
+        await within(gaveta).findByLabelText('Começa em 0:00'),
+      ).toBeInTheDocument();
+      const fim = within(gaveta).getByLabelText('Termina em 0:06');
+      fireEvent.change(fim, { target: { value: '30' } });
+      expect(
+        within(gaveta).getByLabelText('Começa em 0:15'),
+      ).toBeInTheDocument();
+      expect(
+        within(gaveta).getByText('Trecho de 0:15 — até 15 s.'),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        within(gaveta).getByRole('button', { name: /Caber inteiro/ }),
+      );
+      expect(ajustar).toBeEnabled();
+      fireEvent.click(ajustar);
+      await waitFor(() => expect(enviado).not.toBeNull());
+      expect(enviado!.dados).toMatchObject({
+        inicio: 15,
+        fim: 30,
+        encaixe: 'encaixar',
+        formato: '9:16',
+      });
+      expect(Object.keys(enviado!.dados).sort()).toEqual([
+        'chave',
+        'encaixe',
+        'fim',
+        'formato',
+        'inicio',
+      ]);
+      expect(enviado!.video).toEqual(bom);
+      expect(enviado!.video.name).toBe('balcao.mp4');
+      expect(
+        await within(gaveta).findByText(/O DMS Graph está ajustando o vídeo\./),
+      ).toBeInTheDocument();
+    } finally {
+      cleanup();
+      URL.createObjectURL = antes.criar;
+      URL.revokeObjectURL = antes.soltar;
+    }
+  });
+
+  it('o vídeo que não terminou: o motivo aparece e sai da lista com confirmação', async () => {
+    let apagado: string | null = null;
+    montar({
+      graph: situacao({ permissoes: COM_VIDEO }),
+      criacoes: [
+        video({
+          situacao: 'falhou',
+          motivo:
+            'O DMS Graph não guarda o resultado por mais de 24 horas e ele não foi buscado a tempo. Crie de novo.',
+        }),
+      ],
+    });
+    server.use(
+      http.delete(`${API}/graph/criacoes/:id`, ({ params }) => {
+        apagado = String(params.id);
+        return HttpResponse.json({ descartada: true });
+      }),
+    );
+    const gaveta = await abrirGaveta();
+    const alerta = await within(gaveta).findByRole('alert');
+    expect(alerta).toHaveTextContent('O vídeo pela IA não ficou pronto.');
+    expect(alerta).toHaveTextContent('não foi buscado a tempo. Crie de novo.');
+    expect(alerta).toHaveTextContent(
+      'Com falha, não conta na franquia de vídeo.',
+    );
+    expect(
+      within(gaveta).queryByRole('button', { name: 'Usar no carrossel' }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      within(alerta).getByRole('button', { name: 'Tirar da lista' }),
+    );
+    const confirma = await screen.findByRole('dialog', {
+      name: 'Tirar este vídeo da lista?',
+    });
+    expect(
+      within(confirma).getByText(
+        'O vídeo não ficou pronto e não contou na franquia.',
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(within(confirma).getByRole('button', { name: 'Tirar' }));
+    await waitFor(() => expect(apagado).toBe(VIDEO_ID));
   });
 });
