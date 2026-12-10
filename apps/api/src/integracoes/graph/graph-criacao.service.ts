@@ -71,6 +71,8 @@ export interface CriacaoNaTela {
   formato: string | null;
   pedido: string | null;
   motivo: string | null;
+  /** Feita pela IA (conta na franquia da empresa): a imagem e o vídeo pela IA; o GIF e o vídeo da loja, não. */
+  contaNaFranquia: boolean;
   criadaEm: string;
   criadaPor: string | null;
 }
@@ -1453,6 +1455,8 @@ function paraTela(l: GraphCriacao): CriacaoNaTela {
     formato: l.formato as Formato | null,
     pedido: l.pedido,
     motivo: situacao === 'falhou' ? motivoDe(l.erro) : null,
+    contaNaFranquia:
+      l.ferramenta !== ANIMAR_IMAGEM_F && l.ferramenta !== AJUSTAR_VIDEO_F,
     criadaEm: l.criadaEm.toISOString(),
     criadaPor: l.criadaPorNome,
   };

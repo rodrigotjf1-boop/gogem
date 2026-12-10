@@ -306,6 +306,7 @@ describe('criar a imagem', () => {
         formato: '9:16',
         pedido: 'Hambúrguer na tábua, luz quente',
         motivo: null,
+        contaNaFranquia: true,
         criadaEm: linha.criadaEm.toISOString(),
         criadaPor: 'Ana Gerente',
       },
@@ -943,6 +944,7 @@ describe('o vídeo (G3)', () => {
       url: null,
       capaUrl: null,
       formato: '9:16',
+      contaNaFranquia: true,
     });
     // a capa é a imagem de partida: já sobe agora (o vídeo começa nela)
     const capa = `${T}/carrossel-ia/${linha.id}-capa.jpg`;
@@ -1091,7 +1093,11 @@ describe('o vídeo (G3)', () => {
       90_000,
     );
     expect(r.franquia).toBeNull();
-    expect(r.criacao).toMatchObject({ situacao: 'criando', url: null });
+    expect(r.criacao).toMatchObject({
+      situacao: 'criando',
+      url: null,
+      contaNaFranquia: false,
+    });
     expect(linha).toMatchObject({
       ferramenta: 'ajustar_video',
       etapa: 'video',
