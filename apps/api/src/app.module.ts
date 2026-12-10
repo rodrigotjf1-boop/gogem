@@ -16,6 +16,7 @@ import { DispositivoModule } from './dispositivo/dispositivo.module';
 import { MidiaModule } from './midia/midia.module';
 import { RegemImportModule } from './integracoes/regem/regem-import.module';
 import { IntegracaoModule } from './integracao/integracao.module';
+import { GraphModule } from './integracoes/graph/graph.module';
 import { VendasModule } from './vendas/vendas.module';
 import { RelatorioModule } from './relatorio/relatorio.module';
 import { OpenDeliveryModule } from './open-delivery/open-delivery.module';
@@ -46,6 +47,7 @@ import { TenantContextInterceptor } from './tenant/tenant-context.interceptor';
     MidiaModule,
     RegemImportModule,
     IntegracaoModule,
+    GraphModule,
     VendasModule,
     RelatorioModule,
     OpenDeliveryModule,

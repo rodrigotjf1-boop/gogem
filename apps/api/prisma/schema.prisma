@@ -33,6 +33,9 @@ enum Papel {
 model Tenant {
   id        String   @id @default(uuid())
   nome      String
+  // CNPJ da empresa, só os 14 dígitos (DMS Graph, G1, migration 20261210000000): a conta da empresa
+  // no DMS Graph nasce e é achada por ele. O presidente informa uma vez, na janela de ligar.
+  cnpj      String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -759,4 +762,50 @@ model RegemCliquePedido {
 
   @@index([venceEm])
   @@map("regem_clique_pedidos")
+}
+
+// "DMS Graph" (plano "Criar com IA" do carrossel, G1; migration 20261210000000_graph_ligacao): a
+// ligação da EMPRESA ao DMS Graph, feita pelo presidente pelo clique. O segredo `dms_lg_graph_…` vai
+// CIFRADO (chave `GOGEM_CHAVE_DOS_SEGREDOS`, contexto preso à empresa). É da distribuição: nunca vai
+// ao painel. Uma viva por empresa (índice único parcial `graph_ligacoes_uma_viva`, só na migration:
+// o Prisma não escreve índice parcial); as desligadas ficam para dizer quem desligou e quando.
+model GraphLigacao {
+  id             String    @id @default(uuid())
+  tenantId       String
+  segredoCifrado String
+  prefixo        String
+  contaGraph     String?
+  contaNome      String?
+  permissoes     Json      @default("[]")
+  criadaEm       DateTime  @default(now())
+  // O usuário que ligou (o presidente) e o nome dele naquela hora.
+  criadaPorId    String?
+  criadaPorNome  String?
+  ultimoUsoEm    DateTime?
+  // 'presidente' (desligou no painel) | 'graph' (o DMS Graph desfez) | 'troca' (ligou de novo)
+  revogadaEm     DateTime?
+  revogadaOrigem String?
+  revogadaPorId  String?
+
+  @@index([tenantId])
+  @@map("graph_ligacoes")
+}
+
+// "DMS Graph" (G1): o pedido do clique em andamento — o resumo do `state`, o verificador do PKCE
+// cifrado e as permissões pedidas, preso a quem começou (empresa e usuário). Vale 10 minutos, uma vez.
+model GraphCliquePedido {
+  id                 String    @id @default(uuid())
+  tenantId           String
+  usuarioId          String
+  estadoHash         String    @unique
+  verificadorCifrado String
+  permissoes         Json      @default("[]")
+  criadoEm           DateTime  @default(now())
+  venceEm            DateTime
+  usadoEm            DateTime?
+  // 'ligada' | 'recusado' | 'vencido' | 'erro'
+  resultado          String?
+
+  @@index([venceEm])
+  @@map("graph_clique_pedidos")
 }

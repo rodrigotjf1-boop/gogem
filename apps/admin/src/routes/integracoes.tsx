@@ -16,6 +16,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { usePodeEscrever } from '@/auth/auth-context';
+import { CartaoDmsGraph } from '@/components/integracoes/cartao-dms-graph';
 import { ConectarPeloRegem } from '@/components/integracoes/conectar-pelo-regem';
 import { useCardapios } from '@/lib/cardapios';
 import { mensagemDeErro, type ImportResumo } from '@/lib/publicacao';
@@ -61,6 +62,8 @@ export default function IntegracoesPage() {
       )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {/* O DMS Graph (Criar com IA do carrossel): só aparece com o Graph ligado neste servidor. */}
+        <CartaoDmsGraph />
         {data?.map((it) => (
           <ConectorCard key={it.tipo} integracao={it} podeEscrever={podeEscrever} />
         ))}

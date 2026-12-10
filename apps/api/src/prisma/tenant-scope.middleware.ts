@@ -32,6 +32,9 @@ export const TENANT_SCOPED_MODELS = new Set([
   'Auditoria',
   // "Conectar pelo Regem" (Hub DMS F6): o pedido em andamento, preso à empresa e a quem começou.
   'RegemCliquePedido',
+  // "DMS Graph" (G1): a ligação da empresa e o pedido do clique em andamento.
+  'GraphLigacao',
+  'GraphCliquePedido',
 ]);
 
 /**

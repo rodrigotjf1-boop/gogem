@@ -15,6 +15,18 @@ export const handlers = [
       { id: 'card-ativo', nome: 'Cardápio padrão', ativo: true, ordem: 0, produtos: 0 },
     ]),
   ),
+  // Integrações lê o cartão do DMS Graph em toda abertura; desligado neste servidor = sem cartão.
+  http.get(`${API}/integracoes/graph`, () =>
+    HttpResponse.json({
+      disponivel: false,
+      podeLigar: false,
+      empresaTemCnpj: false,
+      recursos: [],
+      ligacao: null,
+      desligadaPeloGraphEm: null,
+      capacidades: null,
+    }),
+  ),
 ];
 
 export const server = setupServer(...handlers);
