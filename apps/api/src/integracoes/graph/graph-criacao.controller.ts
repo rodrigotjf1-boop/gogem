@@ -7,11 +7,12 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  UploadedFile,
   UploadedFiles,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import { CurrentUser } from '../../auth/current-user.decorator';
@@ -22,6 +23,7 @@ import { RolesGuard } from '../../auth/roles.guard';
 import {
   FOTO_MAX_BYTES,
   FOTOS_MAX,
+  VIDEO_DA_LOJA_MAX_BYTES,
   type ArquivoEnviado,
 } from './graph-criacao.regras';
 import { GraphCriacaoService, type QuemCria } from './graph-criacao.service';
@@ -77,6 +79,41 @@ export class GraphCriacaoController {
   @HttpCode(200)
   criarGif(@CurrentUser() user: AuthenticatedUser, @Body() corpo: unknown) {
     return this.criacoes.criarGif(quem(user), corpo);
+  }
+
+  /**
+   * G3 — o vídeo pela IA: a imagem de partida, o texto do movimento e 4, 6 ou 8 s. Volta na hora
+   * como "criando"; a lista mostra o vídeo quando o DMS Graph termina.
+   */
+  @Post('video')
+  @HttpCode(200)
+  criarVideo(@CurrentUser() user: AuthenticatedUser, @Body() corpo: unknown) {
+    return this.criacoes.criarVideo(quem(user), corpo);
+  }
+
+  /**
+   * G3 — o vídeo da loja. Multipart: o campo `dados` (o trecho, o encaixe e o formato em JSON) e o
+   * arquivo no campo `video` (MP4, MOV ou WebM, até 12 MB — conferido de novo pelos bytes).
+   */
+  @Post('video-da-loja')
+  @HttpCode(200)
+  @UseInterceptors(
+    FileInterceptor('video', {
+      limits: {
+        fileSize: VIDEO_DA_LOJA_MAX_BYTES,
+        files: 1,
+        fields: 1,
+        fieldSize: 4 * 1024,
+        parts: 2,
+      },
+    }),
+  )
+  ajustarVideoDaLoja(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body('dados') dados: unknown,
+    @UploadedFile() video?: ArquivoEnviado,
+  ) {
+    return this.criacoes.ajustarVideoDaLoja(quem(user), dados, video);
   }
 
   /** Descarta a criação: sai da lista e o arquivo é apagado (a linha fica como registro). */

@@ -192,6 +192,11 @@ export type RespostaHttp = Readable & {
   headers: Record<string, string | string[] | undefined>;
 };
 
+/** O tipo do arquivo pelos bytes; nulo = não é do tipo esperado. */
+export type ConferirTipo = (b: Buffer) => string | null;
+
+export type ArquivoBaixado = { bytes: Buffer; mimeType: string };
+
 /**
  * Lê a resposta: só 200 (redirecionamento é recusado, nunca seguido), o teto de bytes pelo
  * `content-length` E contado enquanto chega (o cabeçalho pode mentir ou faltar), e o tipo pelos
@@ -201,6 +206,19 @@ export function receberImagem(
   res: RespostaHttp,
   maxBytes: number,
 ): Promise<ImagemBaixada> {
+  return receberArquivo(
+    res,
+    maxBytes,
+    tipoPelosBytes,
+  ) as Promise<ImagemBaixada>;
+}
+
+/** O mesmo `receberImagem` para outro tipo de arquivo (o MP4 do DMS Graph, G3). */
+export function receberArquivo(
+  res: RespostaHttp,
+  maxBytes: number,
+  conferir: ConferirTipo,
+): Promise<ArquivoBaixado> {
   return new Promise((resolve, reject) => {
     let terminou = false;
     const falha = (e: ErroAoBaixar) => {
@@ -243,12 +261,12 @@ export function receberImagem(
     res.on('end', () => {
       if (terminou) return;
       const bytes = Buffer.concat(partes);
-      const mimeType = tipoPelosBytes(bytes);
+      const mimeType = conferir(bytes);
       if (!mimeType)
         return falha(
           new ErroAoBaixar(
             'tipo',
-            'O arquivo do endereço não é JPG, PNG, WebP nem GIF.',
+            'O arquivo do endereço não é do tipo esperado.',
           ),
         );
       terminou = true;
@@ -262,8 +280,25 @@ export type Baixador = (
   limite: { maxBytes: number; prazoMs: number },
 ) => Promise<ImagemBaixada>;
 
+/** O download de um arquivo de outro tipo (o MP4 e a capa que o DMS Graph devolve por link). */
+export type BaixadorDeArquivo = (
+  url: string,
+  limite: { maxBytes: number; prazoMs: number; conferir: ConferirTipo },
+) => Promise<ArquivoBaixado>;
+
 /** O download de verdade (https, só endereço público). Os testes do serviço trocam por um falso. */
 export const baixarImagemPublica: Baixador = (url, { maxBytes, prazoMs }) =>
+  baixarArquivoPublico(url, {
+    maxBytes,
+    prazoMs,
+    conferir: tipoPelosBytes,
+  }) as Promise<ImagemBaixada>;
+
+/** O mesmo download, com o tipo conferido por quem pede. */
+export const baixarArquivoPublico: BaixadorDeArquivo = (
+  url,
+  { maxBytes, prazoMs, conferir },
+) =>
   new Promise((resolve, reject) => {
     const u = enderecoBaixavel(url);
     if (!u) {
@@ -273,24 +308,26 @@ export const baixarImagemPublica: Baixador = (url, { maxBytes, prazoMs }) =>
       return;
     }
     let terminou = false;
-    const fim = (e: Error | null, r?: ImagemBaixada) => {
+    const fim = (e: Error | null, r?: ArquivoBaixado) => {
       if (terminou) return;
       terminou = true;
       clearTimeout(relogio);
       if (e) {
         req.destroy();
         reject(e);
-      } else resolve(r as ImagemBaixada);
+      } else resolve(r as ArquivoBaixado);
     };
     const req = request(
       u,
       {
         method: 'GET',
         lookup: lookupSoPublico as never,
-        headers: { accept: 'image/jpeg,image/png,image/webp,image/gif' },
+        headers: {
+          accept: 'image/jpeg,image/png,image/webp,image/gif,video/mp4',
+        },
       },
       (res) => {
-        receberImagem(res as RespostaHttp, maxBytes).then(
+        receberArquivo(res as RespostaHttp, maxBytes, conferir).then(
           (r) => fim(null, r),
           (e: Error) => fim(e),
         );

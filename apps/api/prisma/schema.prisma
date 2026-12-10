@@ -818,9 +818,9 @@ model GraphCriacao {
   tenantId           String
   // a chave da tentativa (do painel): repetir com a mesma não cria nem cobra de novo
   chave              String
-  // 'imagem' | 'gif'
+  // 'imagem' | 'gif' | 'video'
   tipo               String
-  // 'editar_imagem' | 'criar_imagem' | 'animar_imagem'
+  // 'editar_imagem' | 'criar_imagem' | 'animar_imagem' | 'criar_video' | 'ajustar_video'
   ferramenta         String
   // 'criando' | 'feita' | 'falhou'
   situacao           String
@@ -842,8 +842,18 @@ model GraphCriacao {
   descartadaEm       DateTime?
   // a última vez que a limpeza olhou esta linha (a que está no carrossel fica e vai para o fim)
   conferidaEm        DateTime?
+  // G3 — o vídeo roda por fora no Graph: o número da tarefa da etapa em curso,
+  // a etapa ('video' | 'capa') e a última consulta (no máximo a cada 15 s)
+  tarefa             String?
+  etapa              String?
+  consultadaEm       DateTime?
+  // a capa do vídeo (V6): a imagem de partida (IA) ou o 1º quadro (vídeo da loja)
+  capaUrl            String?
+  capaChave          String?
+  duracaoMs          Int?
 
   @@unique([tenantId, chave])
   @@index([tenantId, criadaEm])
+  @@index([situacao, tipo])
   @@map("graph_criacoes")
 }

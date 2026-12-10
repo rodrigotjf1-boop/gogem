@@ -65,6 +65,61 @@ export interface PedidoDeGif {
   chave: string;
 }
 
+// ───────────────────────────── o vídeo (G3) ─────────────────────────────
+
+/** V3: 4, 6 ou 8 segundos (a porta aceita de 3 a 15; o painel oferece estes três, com o preço). */
+export const DURACOES_DO_VIDEO = [4, 6, 8] as const;
+export type DuracaoDoVideo = (typeof DURACOES_DO_VIDEO)[number];
+/** O texto do movimento: o limite da `descricao` do `criar_video`. */
+export const PEDIDO_DE_VIDEO_MAX = 2000;
+/** O vídeo da loja: o que o `ajustar_video` aceita (MP4, MOV ou WebM, até 12 MB). */
+export const VIDEO_DA_LOJA_MAX_BYTES = 12 * 1024 * 1024;
+/** V7: o trecho que vai ao totem, até 15 s (e pelo menos 1 s). A porta lê até 3 minutos. */
+export const TRECHO_MAX_S = 15;
+export const TRECHO_MIN_S = 1;
+export const VIDEO_MAX_S = 180;
+export const ENCAIXES = ['preencher', 'encaixar'] as const;
+export type Encaixe = (typeof ENCAIXES)[number];
+/** O vídeo da loja segue o tema (V8): vertical ou quadrado. O vídeo pela IA sai sempre 9:16. */
+export const FORMATOS_DO_VIDEO_DA_LOJA = ['9:16', '1:1'] as const;
+export type FormatoDoVideoDaLoja = (typeof FORMATOS_DO_VIDEO_DA_LOJA)[number];
+
+export type TipoDeVideo = 'video/mp4' | 'video/quicktime' | 'video/webm';
+
+export interface PedidoDeVideo {
+  base: BaseDoGif;
+  pedido: string;
+  duracao: DuracaoDoVideo;
+  chave: string;
+}
+
+export interface PedidoDeVideoDaLoja {
+  bytes: Buffer;
+  mimeType: TipoDeVideo;
+  inicio: number;
+  fim: number;
+  encaixe: Encaixe;
+  formato: FormatoDoVideoDaLoja;
+  chave: string;
+}
+
+/**
+ * O tipo do vídeo pelos primeiros bytes: MP4 e MOV têm a caixa `ftyp` no byte 4 (o MOV com a marca
+ * `qt  `); o WebM começa pela marca do EBML.
+ */
+export function tipoDeVideoPelosBytes(b: Buffer): TipoDeVideo | null {
+  if (b.length >= 12 && b.subarray(4, 8).toString('latin1') === 'ftyp')
+    return b.subarray(8, 12).toString('latin1') === 'qt  '
+      ? 'video/quicktime'
+      : 'video/mp4';
+  if (
+    b.length >= 4 &&
+    b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+  )
+    return 'video/webm';
+  return null;
+}
+
 const torto = (mensagem: string) => new BadRequestException(mensagem);
 
 function objeto(v: unknown, nome: string): Record<string, unknown> {
@@ -199,25 +254,142 @@ export function lerPedidoDeGif(corpo: unknown): PedidoDeGif {
   const sobra = Object.keys(d).filter((k) => k !== 'base' && k !== 'chave');
   if (sobra.length)
     throw torto(`Campo desconhecido no pedido: ${sobra.join(', ')}.`);
-  const b = objeto(d.base, 'a imagem de partida');
-  let base: BaseDoGif;
+  return { base: lerBase(d.base), chave: chaveDe(d.chave) };
+}
+
+/** A imagem de partida (do GIF e do vídeo pela IA): um produto, uma criação ou uma mídia do carrossel. */
+function lerBase(v: unknown): BaseDoGif {
+  const b = objeto(v, 'a imagem de partida');
   if (
     (b.tipo === 'produto' || b.tipo === 'criacao') &&
     Object.keys(b).length === 2
   ) {
     if (typeof b.id !== 'string' || !UUID.test(b.id))
       throw torto('A imagem de partida veio fora do formato.');
-    base = { tipo: b.tipo, id: b.id };
-  } else if (b.tipo === 'carrossel' && Object.keys(b).length === 2) {
+    return { tipo: b.tipo, id: b.id };
+  }
+  if (b.tipo === 'carrossel' && Object.keys(b).length === 2) {
     const url = urlDe(b.url);
     if (!url) throw torto('Escolha a imagem de partida.');
-    base = { tipo: 'carrossel', url };
-  } else {
-    throw torto(
-      'Escolha a imagem de partida: do catálogo, criada com IA ou do carrossel.',
-    );
+    return { tipo: 'carrossel', url };
   }
-  return { base, chave: chaveDe(d.chave) };
+  throw torto(
+    'Escolha a imagem de partida: do catálogo, criada com IA ou do carrossel.',
+  );
+}
+
+/** O vídeo pela IA (V2, V3): UMA imagem de partida, o texto do movimento e 4, 6 ou 8 segundos. */
+export function lerPedidoDeVideo(corpo: unknown): PedidoDeVideo {
+  const d = objeto(corpo, 'o pedido');
+  const conhecidos = new Set(['base', 'pedido', 'duracao', 'chave']);
+  const sobra = Object.keys(d).filter((k) => !conhecidos.has(k));
+  if (sobra.length)
+    throw torto(`Campo desconhecido no pedido: ${sobra.join(', ')}.`);
+  const base = lerBase(d.base);
+  const pedido = typeof d.pedido === 'string' ? d.pedido.trim() : '';
+  if (!pedido) throw torto('Escreva o pedido.');
+  if (pedido.length > PEDIDO_DE_VIDEO_MAX)
+    throw torto(
+      `O pedido passa de ${PEDIDO_DE_VIDEO_MAX.toLocaleString('pt-BR')} letras.`,
+    );
+  if (CONTROLE.test(pedido))
+    throw torto('O pedido tem caracteres que não são texto.');
+  if (!(DURACOES_DO_VIDEO as readonly unknown[]).includes(d.duracao))
+    throw torto('A duração precisa ser de 4, 6 ou 8 segundos.');
+  return {
+    base,
+    pedido,
+    duracao: d.duracao as DuracaoDoVideo,
+    chave: chaveDe(d.chave),
+  };
+}
+
+/** Um número de segundos com uma casa (o que o painel manda pelo controle do trecho). */
+function segundosDe(v: unknown, nome: string): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > VIDEO_MAX_S)
+    throw torto(`${nome} precisa ser um número de segundos, de 0 a 180.`);
+  return Math.round(v * 10) / 10;
+}
+
+/**
+ * O vídeo da loja (V7): o arquivo (MP4, MOV ou WebM, até 12 MB, conferido pelos bytes) e o campo
+ * `dados` (JSON) com o trecho (até 15 s), o encaixe e o formato. A duração do arquivo quem confere é
+ * o DMS Graph (o trecho fora do vídeo volta como recusa).
+ */
+export function lerPedidoDeVideoDaLoja(
+  dados: unknown,
+  arquivo: ArquivoEnviado | undefined,
+): PedidoDeVideoDaLoja {
+  let lido: unknown = dados;
+  if (typeof dados === 'string') {
+    if (dados.length > 2_000) throw torto('O pedido veio grande demais.');
+    try {
+      lido = JSON.parse(dados);
+    } catch {
+      throw torto('O pedido veio fora do formato.');
+    }
+  }
+  const d = objeto(lido, 'o pedido');
+  const conhecidos = new Set(['inicio', 'fim', 'encaixe', 'formato', 'chave']);
+  const sobra = Object.keys(d).filter((k) => !conhecidos.has(k));
+  if (sobra.length)
+    throw torto(`Campo desconhecido no pedido: ${sobra.join(', ')}.`);
+
+  const inicio = segundosDe(d.inicio, 'O começo do trecho');
+  const fim = segundosDe(d.fim, 'O fim do trecho');
+  const trecho = Math.round((fim - inicio) * 10) / 10;
+  if (trecho < TRECHO_MIN_S)
+    throw torto('Escolha um trecho de ao menos 1 segundo.');
+  if (trecho > TRECHO_MAX_S)
+    throw torto('O trecho passa de 15 segundos. Escolha um trecho menor.');
+  if (!(ENCAIXES as readonly unknown[]).includes(d.encaixe))
+    throw torto('Diga como o vídeo entra na tela: encher ou caber inteiro.');
+  if (!(FORMATOS_DO_VIDEO_DA_LOJA as readonly unknown[]).includes(d.formato))
+    throw torto(
+      'O formato do vídeo precisa ser vertical (9:16) ou quadrado (1:1).',
+    );
+  const chave = chaveDe(d.chave);
+
+  if (!arquivo) throw torto('Escolha um vídeo.');
+  if (
+    arquivo.size > VIDEO_DA_LOJA_MAX_BYTES ||
+    arquivo.buffer.length > VIDEO_DA_LOJA_MAX_BYTES
+  )
+    throw torto('O vídeo passa de 12 MB. Envie um vídeo menor.');
+  const mimeType = tipoDeVideoPelosBytes(arquivo.buffer);
+  if (!mimeType) throw torto('O arquivo não é um vídeo MP4, MOV nem WebM.');
+
+  return {
+    bytes: arquivo.buffer,
+    mimeType,
+    inicio,
+    fim,
+    encaixe: d.encaixe as Encaixe,
+    formato: d.formato as FormatoDoVideoDaLoja,
+    chave,
+  };
+}
+
+/** "0:07" — o segundo do trecho como a pessoa lê. */
+function mmss(s: number): string {
+  const decimos = Math.round(s * 10);
+  const inteiro = Math.floor(decimos / 10);
+  const decimo = decimos % 10;
+  const base = `${Math.floor(inteiro / 60)}:${String(inteiro % 60).padStart(2, '0')}`;
+  return decimo ? `${base},${decimo}` : base;
+}
+
+/** O que fica no "Pedido enviado" do vídeo da loja (não é texto da pessoa: é o resumo do ajuste). */
+export function resumoDoVideoDaLoja(p: {
+  inicio: number;
+  fim: number;
+  encaixe: Encaixe;
+  formato: FormatoDoVideoDaLoja;
+}): string {
+  const forma = p.formato === '1:1' ? 'quadrado' : 'vertical';
+  const encaixe =
+    p.encaixe === 'preencher' ? 'enchendo a tela' : 'cabendo inteiro';
+  return `Vídeo da loja: de ${mmss(p.inicio)} a ${mmss(p.fim)}, ${forma}, ${encaixe}.`;
 }
 
 /**
@@ -231,7 +403,11 @@ export function resumoDoPedido(partes: unknown): string {
 export const resumoDosBytes = (b: Buffer): string =>
   createHash('sha256').update(b).digest('hex');
 
-/** As URLs das mídias de um carrossel salvo (o JSON `descansoMidias` da aparência). */
+/**
+ * As URLs das mídias de um carrossel salvo (o JSON `descansoMidias` da aparência). No vídeo (G3), a
+ * `url` é a capa e o `video` é o MP4: os dois estão em uso. `soImagem`: só as fotos (a referência e
+ * a base do GIF e do vídeo pela IA), sem a capa de vídeo nem o GIF.
+ */
 export function urlsDoCarrossel(
   midias: unknown,
   soImagem = false,
@@ -240,11 +416,15 @@ export function urlsDoCarrossel(
   if (!Array.isArray(midias)) return urls;
   for (const m of midias) {
     if (!m || typeof m !== 'object') continue;
-    const { url, tipo } = m as { url?: unknown; tipo?: unknown };
-    if (typeof url !== 'string' || !url) continue;
+    const { url, tipo, video } = m as {
+      url?: unknown;
+      tipo?: unknown;
+      video?: unknown;
+    };
     if (soImagem && tipo !== undefined && tipo !== null && tipo !== 'imagem')
       continue;
-    urls.add(url);
+    if (typeof url === 'string' && url) urls.add(url);
+    if (!soImagem && typeof video === 'string' && video) urls.add(video);
   }
   return urls;
 }

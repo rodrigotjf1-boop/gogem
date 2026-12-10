@@ -40,6 +40,7 @@ type Linha = Record<string, any>;
 function casa(l: Linha, where: Record<string, any> = {}): boolean {
   return Object.entries(where).every(([k, v]) => {
     if (k === 'OR') return (v as any[]).some((w) => casa(l, w));
+    if (k === 'AND') return (v as any[]).every((w) => casa(l, w));
     const x = l[k];
     if (v instanceof Date)
       return x instanceof Date && x.getTime() === v.getTime();
@@ -145,6 +146,7 @@ function montar() {
     config: vi.fn(() => ({
       ligado: true,
       endereco: 'https://graph.teste/mcp',
+      origem: 'https://graph.teste',
     })),
     ligacaoViva: vi.fn(async () => ({ id: 'l1', segredoCifrado: 'cifrado' })),
     abrirSegredo: vi.fn(() => 'segredo-da-ligacao'),
@@ -160,6 +162,7 @@ function montar() {
     apagar: vi.fn(async (key: string) => {
       guardados.delete(key);
     }),
+    ler: vi.fn(async (key: string) => guardados.get(key) ?? null),
   };
   const servico = new GraphCriacaoService(
     prisma as unknown as PrismaService,
@@ -174,6 +177,16 @@ function montar() {
     return { bytes: JPG, mimeType: 'image/jpeg' as const };
   });
   servico.baixar = baixar;
+  // o resultado do vídeo pelo link do Graph: o MP4 e o 1º quadro (o JPG)
+  const baixarArquivo = vi.fn(
+    async (url: string, l: { conferir: (b: Buffer) => string | null }) => {
+      const bytes = url.endsWith('.jpg') ? JPG : MP4;
+      const mimeType = l.conferir(bytes);
+      if (!mimeType) throw new ErroAoBaixar('tipo', 'tipo');
+      return { bytes, mimeType };
+    },
+  );
+  servico.baixarArquivo = baixarArquivo;
   return {
     servico,
     prisma,
@@ -185,8 +198,15 @@ function montar() {
     produtos,
     aparencia,
     baixar,
+    baixarArquivo,
   };
 }
+
+const MP4 = Buffer.concat([
+  Buffer.from([0, 0, 0, 0x18]),
+  Buffer.from('ftypisom'),
+  Buffer.alloc(40, 4),
+]);
 
 const RESPOSTA_IMAGEM = {
   tipoArquivo: 'imagem',
@@ -281,8 +301,11 @@ describe('criar a imagem', () => {
         tipo: 'imagem',
         situacao: 'feita',
         url: `https://cdn.teste/${key}`,
+        capaUrl: null,
+        duracaoSegundos: null,
         formato: '9:16',
         pedido: 'Hambúrguer na tábua, luz quente',
+        motivo: null,
         criadaEm: linha.criadaEm.toISOString(),
         criadaPor: 'Ana Gerente',
       },
@@ -811,5 +834,514 @@ describe('a lista, o descartar e a limpeza', () => {
       new Error('banco ocupado'),
     );
     expect((await m.servico.listar(QUEM)).criacoes).toHaveLength(1);
+  });
+});
+
+describe('o vídeo (G3)', () => {
+  let m: ReturnType<typeof montar>;
+  beforeEach(() => {
+    m = montar();
+  });
+
+  const TAREFA = '3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+  const TAREFA_CAPA = '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b';
+  const LINK_MP4 = 'https://graph.teste/r/resultado.mp4';
+  const LINK_JPG = 'https://graph.teste/r/quadro.jpg';
+
+  const pedidoDeVideo = (o: Record<string, unknown> = {}) => ({
+    base: { tipo: 'produto', id: P1 },
+    pedido: 'A câmera se aproxima devagar do X-Brasa.',
+    duracao: 6,
+    chave: 'video-0001',
+    ...o,
+  });
+  const aceitou = (o: Record<string, unknown> = {}) => ({
+    tarefa: TAREFA,
+    ferramenta: 'criar_video',
+    situacao: 'processando',
+    consultarEmSegundos: 15,
+    segundos: 6,
+    franquia: { usados: 12, total: 60, unidade: 'segundos' },
+    ...o,
+  });
+  const pronto = (link: string, o: Record<string, unknown> = {}) => ({
+    tarefa: TAREFA,
+    situacao: 'pronto',
+    resultado: {
+      link,
+      venceEm: new Date(Date.now() + DIA).toISOString(),
+      tipoArquivo: link.endsWith('.jpg') ? 'imagem' : 'video',
+      mimeType: link.endsWith('.jpg') ? 'image/jpeg' : 'video/mp4',
+      bytes: 48,
+      largura: 720,
+      altura: 1280,
+      ...o,
+    },
+  });
+  const dadosDaLoja = (o: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      inicio: 3,
+      fim: 12.5,
+      encaixe: 'preencher',
+      formato: '9:16',
+      chave: 'loja-00001',
+      ...o,
+    });
+  const arqDeVideo = (buffer: Buffer = MP4) => ({
+    buffer,
+    mimetype: 'video/mp4',
+    size: buffer.length,
+  });
+  /** A próxima consulta pode ler: a última foi há mais de 15 s. */
+  const passouAVez = () => {
+    for (const c of m.criacoes)
+      if (c.consultadaEm) c.consultadaEm = new Date(Date.now() - 20_000);
+  };
+  const consultas = () =>
+    m.chamar.mock.calls.filter((c) => c[0] === 'consultar_criacao');
+
+  async function videoPelaIa() {
+    m.chamar.mockResolvedValueOnce(aceitou());
+    const r = await m.servico.criarVideo(QUEM, pedidoDeVideo());
+    return { r, linha: m.criacoes[0] };
+  }
+
+  async function videoDaLoja() {
+    m.chamar.mockResolvedValueOnce(
+      aceitou({ ferramenta: 'ajustar_video', franquia: undefined }),
+    );
+    const r = await m.servico.ajustarVideoDaLoja(
+      QUEM,
+      dadosDaLoja(),
+      arqDeVideo(),
+    );
+    return { r, linha: m.criacoes[0] };
+  }
+
+  it('pela IA: a imagem de partida vai ao criar_video (9:16, a duração, a chave da linha) e a linha segue criando com a tarefa', async () => {
+    const { r, linha } = await videoPelaIa();
+    expect(m.baixar).toHaveBeenCalledWith(
+      'https://fotos.teste/x-brasa.jpg',
+      expect.anything(),
+    );
+    expect(m.chamar).toHaveBeenCalledWith('criar_video', {
+      descricao: 'A câmera se aproxima devagar do X-Brasa.',
+      imagem: { mimeType: 'image/jpeg', arquivoBase64: JPG.toString('base64') },
+      duracaoSegundos: 6,
+      proporcao: '9:16',
+      chaveIdempotencia: `gogem-${linha.id}`,
+    });
+    expect(m.porta.cliente).toHaveBeenCalledWith(
+      expect.anything(),
+      'segredo-da-ligacao',
+      30_000,
+    );
+    expect(r.franquia).toEqual({ usados: 12, total: 60 });
+    expect(r.criacao).toMatchObject({
+      tipo: 'video',
+      situacao: 'criando',
+      url: null,
+      capaUrl: null,
+      formato: '9:16',
+    });
+    // a capa é a imagem de partida: já sobe agora (o vídeo começa nela)
+    const capa = `${T}/carrossel-ia/${linha.id}-capa.jpg`;
+    expect(m.guardados.get(capa)).toEqual(JPG);
+    expect(linha).toMatchObject({
+      situacao: 'criando',
+      ferramenta: 'criar_video',
+      etapa: 'video',
+      tarefa: TAREFA,
+      capaChave: capa,
+      capaUrl: `https://cdn.teste/${capa}`,
+    });
+  });
+
+  it('pela IA: a mesma tentativa não chama o Graph de novo; outro pedido com a mesma chave é recusado', async () => {
+    await videoPelaIa();
+    const de_novo = await m.servico.criarVideo(QUEM, pedidoDeVideo());
+    expect(de_novo.criacao.situacao).toBe('criando');
+    expect(m.chamar).toHaveBeenCalledTimes(1);
+    const e = await erroDe(
+      m.servico.criarVideo(QUEM, pedidoDeVideo({ duracao: 8 })),
+    );
+    expect(e.getStatus()).toBe(409);
+    expect(m.chamar).toHaveBeenCalledTimes(1);
+  });
+
+  it('pela IA: a franquia de vídeo acabou → 429 "franquia" e nada na lista', async () => {
+    m.chamar.mockRejectedValueOnce(
+      new ErroMcp({
+        tipo: 'ferramenta',
+        ferramenta: 'criar_video',
+        frase: 'Acabaram os segundos de vídeo do mês.',
+        dados: { codigo: 'limite-de-chamadas', limite: 'franquia_video' },
+      }),
+    );
+    const e = await erroDe(m.servico.criarVideo(QUEM, pedidoDeVideo()));
+    expect(e.getStatus()).toBe(429);
+    expect(corpo(e)).toEqual({
+      message: 'Acabaram os segundos de vídeo do mês.',
+      motivo: 'franquia',
+    });
+    expect(m.criacoes[0].situacao).toBe('falhou');
+    expect((await m.servico.listar(QUEM)).criacoes).toEqual([]);
+  });
+
+  it('pela IA: a resposta sem a tarefa é "o Graph não respondeu"; falta a permissão diz qual', async () => {
+    m.chamar.mockResolvedValueOnce({ situacao: 'processando' });
+    let e = await erroDe(m.servico.criarVideo(QUEM, pedidoDeVideo()));
+    expect(e.getStatus()).toBe(503);
+    m.chamar.mockRejectedValueOnce(
+      new ErroMcp({
+        tipo: 'permissao',
+        ferramenta: 'criar_video',
+        status: 403,
+        faltando: ['videos.criar'],
+      }),
+    );
+    e = await erroDe(
+      m.servico.criarVideo(QUEM, pedidoDeVideo({ chave: 'video-0002' })),
+    );
+    expect(corpo(e)).toEqual({
+      message:
+        'Falta a permissão de criar vídeos no DMS Graph. O presidente pede em Integrações › DMS Graph.',
+      motivo: 'permissao',
+    });
+  });
+
+  it('pela IA: a capa que não subiu não perde o vídeo (o 1º quadro sai no fim)', async () => {
+    m.midia.uploadBinario.mockRejectedValueOnce(new Error('S3 fora'));
+    const { r, linha } = await videoPelaIa();
+    expect(r.criacao.situacao).toBe('criando');
+    expect(linha.etapa).toBe('video');
+    expect(linha.capaUrl ?? null).toBeNull();
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4));
+    m.chamar.mockResolvedValueOnce({ tarefa: TAREFA_CAPA });
+    await m.servico.atualizarEmAndamento(T);
+    expect(linha).toMatchObject({ etapa: 'capa', tarefa: TAREFA_CAPA });
+  });
+
+  it('a consulta: no máximo a cada 15 s; processando segue criando; pronto copia o MP4 e fecha feita', async () => {
+    const { linha } = await videoPelaIa();
+    // acabou de pedir: ainda não consulta
+    await m.servico.atualizarEmAndamento(T);
+    expect(consultas()).toHaveLength(0);
+
+    passouAVez();
+    m.chamar.mockResolvedValueOnce({ tarefa: TAREFA, situacao: 'processando' });
+    await m.servico.atualizarEmAndamento(T);
+    expect(consultas()).toEqual([
+      ['consultar_criacao', { tarefa: TAREFA }, { leitura: true }],
+    ]);
+    expect(linha.situacao).toBe('criando');
+
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4, { duracaoSegundos: 6 }));
+    await m.servico.atualizarEmAndamento(T);
+    expect(m.baixarArquivo).toHaveBeenCalledWith(
+      LINK_MP4,
+      expect.objectContaining({ maxBytes: 16 * 1024 * 1024 }),
+    );
+    const chave = `${T}/carrossel-ia/${linha.id}.mp4`;
+    expect(m.guardados.get(chave)).toEqual(MP4);
+    expect(linha).toMatchObject({
+      situacao: 'feita',
+      etapa: null,
+      tarefa: null,
+      chaveArmazenamento: chave,
+      mimeType: 'video/mp4',
+      duracaoMs: 6000,
+    });
+    const [na] = (await m.servico.listar(QUEM)).criacoes;
+    expect(na).toMatchObject({
+      tipo: 'video',
+      situacao: 'feita',
+      url: `https://cdn.teste/${chave}`,
+      capaUrl: `https://cdn.teste/${T}/carrossel-ia/${linha.id}-capa.jpg`,
+      duracaoSegundos: 6,
+      motivo: null,
+    });
+  });
+
+  it('a consulta: a lista e a rotina juntas consultam o vídeo uma vez só', async () => {
+    await videoPelaIa();
+    passouAVez();
+    m.chamar.mockResolvedValue({ tarefa: TAREFA, situacao: 'processando' });
+    await Promise.all([
+      m.servico.atualizarEmAndamento(T),
+      m.servico.atualizarEmAndamento(T),
+    ]);
+    expect(consultas()).toHaveLength(1);
+  });
+
+  it('o vídeo da loja: o trecho, o formato e a compressão vão ao ajustar_video, sem franquia', async () => {
+    const { r, linha } = await videoDaLoja();
+    expect(m.chamar).toHaveBeenCalledWith('ajustar_video', {
+      video: { mimeType: 'video/mp4', arquivoBase64: MP4.toString('base64') },
+      cortar: { inicioSegundos: 3, fimSegundos: 12.5 },
+      proporcao: { alvo: '9:16', modo: 'preencher' },
+      comprimir: { ladoMenor: 720, qualidade: 'media' },
+      chaveIdempotencia: `gogem-${linha.id}`,
+    });
+    expect(m.porta.cliente).toHaveBeenCalledWith(
+      expect.anything(),
+      'segredo-da-ligacao',
+      90_000,
+    );
+    expect(r.franquia).toBeNull();
+    expect(r.criacao).toMatchObject({ situacao: 'criando', url: null });
+    expect(linha).toMatchObject({
+      ferramenta: 'ajustar_video',
+      etapa: 'video',
+      formato: '9:16',
+      pedido: 'Vídeo da loja: de 0:03 a 0:12,5, vertical, enchendo a tela.',
+    });
+    // nada de capa antes do MP4 pronto
+    expect(linha.capaChave ?? null).toBeNull();
+  });
+
+  it('o vídeo da loja: o arquivo que não é vídeo, sem chamar o Graph', async () => {
+    const e = await erroDe(
+      m.servico.ajustarVideoDaLoja(QUEM, dadosDaLoja(), arqDeVideo(JPG)),
+    );
+    expect(e.getStatus()).toBe(400);
+    expect(m.chamar).not.toHaveBeenCalled();
+    expect(m.criacoes).toHaveLength(0);
+  });
+
+  it('o vídeo da loja: pronto, o Graph tira o 1º quadro (a capa) e a linha fecha feita com os dois arquivos', async () => {
+    const { linha } = await videoDaLoja();
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4, { duracaoSegundos: 9.5 }));
+    m.chamar.mockResolvedValueOnce({ tarefa: TAREFA_CAPA });
+    await m.servico.atualizarEmAndamento(T);
+    expect(m.chamar).toHaveBeenLastCalledWith('ajustar_video', {
+      video: { mimeType: 'video/mp4', arquivoBase64: MP4.toString('base64') },
+      tirarQuadro: { segundo: 0 },
+      chaveIdempotencia: `gogem-${linha.id}-capa`,
+    });
+    expect(linha).toMatchObject({
+      situacao: 'criando',
+      etapa: 'capa',
+      tarefa: TAREFA_CAPA,
+      duracaoMs: 9500,
+    });
+
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_JPG));
+    await m.servico.atualizarEmAndamento(T);
+    expect(consultas().at(-1)).toEqual([
+      'consultar_criacao',
+      { tarefa: TAREFA_CAPA },
+      { leitura: true },
+    ]);
+    const capa = `${T}/carrossel-ia/${linha.id}-capa.jpg`;
+    expect(m.guardados.get(capa)).toEqual(JPG);
+    expect(m.guardados.get(`${T}/carrossel-ia/${linha.id}.mp4`)).toEqual(MP4);
+    expect(linha).toMatchObject({
+      situacao: 'feita',
+      etapa: null,
+      tarefa: null,
+      capaChave: capa,
+    });
+  });
+
+  it('o vídeo da loja: o Graph ocupado na capa tenta de novo na próxima consulta, com o MP4 guardado', async () => {
+    const { linha } = await videoDaLoja();
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4));
+    m.chamar.mockRejectedValueOnce(
+      new ErroMcp({
+        tipo: 'ferramenta',
+        ferramenta: 'ajustar_video',
+        frase: '',
+        dados: { codigo: 'limite-de-chamadas', limite: 'um_video_por_conta' },
+      }),
+    );
+    await m.servico.atualizarEmAndamento(T);
+    expect(linha).toMatchObject({
+      situacao: 'criando',
+      etapa: 'capa',
+      tarefa: null,
+    });
+
+    passouAVez();
+    m.chamar.mockResolvedValueOnce({ tarefa: TAREFA_CAPA });
+    await m.servico.atualizarEmAndamento(T);
+    expect(m.midia.ler).toHaveBeenCalledWith(
+      `${T}/carrossel-ia/${linha.id}.mp4`,
+      12 * 1024 * 1024,
+    );
+    expect(linha.tarefa).toBe(TAREFA_CAPA);
+  });
+
+  it('o erro do Graph depois de aceitar: a linha fecha falhou e a lista mostra o motivo', async () => {
+    const { linha } = await videoPelaIa();
+    passouAVez();
+    m.chamar.mockResolvedValueOnce({
+      tarefa: TAREFA,
+      situacao: 'erro',
+      erro: {
+        codigo: 'video_sem_resultado',
+        mensagem: 'sem resultado',
+        podeRepetir: true,
+      },
+    });
+    await m.servico.atualizarEmAndamento(T);
+    expect(linha).toMatchObject({
+      situacao: 'falhou',
+      erro: 'depois:video:video_sem_resultado',
+      etapa: null,
+      tarefa: null,
+    });
+    const [na] = (await m.servico.listar(QUEM)).criacoes;
+    expect(na).toMatchObject({
+      id: linha.id,
+      situacao: 'falhou',
+      url: null,
+      capaUrl: null,
+      motivo:
+        'O Google não gerou o vídeo: ele recusa certos pedidos. Mude a imagem ou o pedido e crie de novo. A franquia não foi gasta.',
+    });
+  });
+
+  it('o link de fora do Graph não é baixado: falhou', async () => {
+    const { linha } = await videoPelaIa();
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto('https://outro.teste/r/x.mp4'));
+    await m.servico.atualizarEmAndamento(T);
+    expect(m.baixarArquivo).not.toHaveBeenCalled();
+    expect(linha).toMatchObject({
+      situacao: 'falhou',
+      erro: 'depois:video:arquivo',
+    });
+    expect(m.guardados.has(`${T}/carrossel-ia/${linha.id}.mp4`)).toBe(false);
+  });
+
+  it('a falha de rede no download fica para a próxima consulta (segue criando)', async () => {
+    const { linha } = await videoPelaIa();
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4));
+    m.baixarArquivo.mockRejectedValueOnce(new Error('rede caiu'));
+    await m.servico.atualizarEmAndamento(T);
+    expect(linha).toMatchObject({ situacao: 'criando', etapa: 'video' });
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4));
+    await m.servico.atualizarEmAndamento(T);
+    expect(linha.situacao).toBe('feita');
+  });
+
+  it('vencida: passou de 25 h fecha sem consultar e a lista diz por quê', async () => {
+    const { linha } = await videoPelaIa();
+    linha.criadaEm = new Date(Date.now() - 26 * 3_600_000);
+    passouAVez();
+    await m.servico.atualizarEmAndamento(T);
+    expect(consultas()).toHaveLength(0);
+    expect(linha).toMatchObject({ situacao: 'falhou', erro: 'depois:vencida' });
+    expect((await m.servico.listar(QUEM)).criacoes[0].motivo).toBe(
+      'O DMS Graph não guarda o resultado por mais de 24 horas e ele não foi buscado a tempo. Crie de novo.',
+    );
+  });
+
+  it('o Graph que não acha a tarefa: vencida', async () => {
+    const { linha } = await videoPelaIa();
+    passouAVez();
+    m.chamar.mockRejectedValueOnce(
+      new ErroMcp({
+        tipo: 'ferramenta',
+        ferramenta: 'consultar_criacao',
+        frase: '',
+        dados: { codigo: 'nao-encontrado' },
+      }),
+    );
+    await m.servico.atualizarEmAndamento(T);
+    expect(linha).toMatchObject({ situacao: 'falhou', erro: 'depois:vencida' });
+  });
+
+  it('a ligação desfeita no Graph: marca aqui e o vídeo espera; sem ligação, nem consulta', async () => {
+    const { linha } = await videoPelaIa();
+    passouAVez();
+    m.chamar.mockRejectedValueOnce(
+      new ErroMcp({
+        tipo: 'ligacao',
+        ferramenta: 'consultar_criacao',
+        status: 401,
+      }),
+    );
+    await m.servico.atualizarEmAndamento(T);
+    expect(m.porta.marcarDesligadaPeloGraph).toHaveBeenCalledWith(T, 'l1');
+    expect(linha.situacao).toBe('criando');
+
+    passouAVez();
+    m.porta.ligacaoViva.mockResolvedValueOnce(null as never);
+    await m.servico.atualizarEmAndamento(T);
+    expect(consultas()).toHaveLength(1);
+    expect(linha.situacao).toBe('criando');
+  });
+
+  it('a lista: o vídeo no Graph segue "criando" depois de 3 min, e a leitura não espera a consulta', async () => {
+    const { linha } = await videoPelaIa();
+    linha.atualizadaEm = new Date(Date.now() - 10 * 60_000);
+    passouAVez();
+    m.chamar.mockReturnValueOnce(new Promise(() => undefined)); // o Graph não responde
+    const { criacoes } = await m.servico.listar(QUEM);
+    expect(criacoes).toHaveLength(1);
+    expect(criacoes[0]).toMatchObject({ situacao: 'criando', url: null });
+    await vi.waitFor(() => expect(consultas()).toHaveLength(1));
+  });
+
+  it('descartar o vídeo apaga o MP4 e a capa; o que está no carrossel salvo (pelo vídeo ou pela capa) não sai', async () => {
+    const { linha } = await videoPelaIa();
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4));
+    await m.servico.atualizarEmAndamento(T);
+    const mp4 = `${T}/carrossel-ia/${linha.id}.mp4`;
+    const capa = `${T}/carrossel-ia/${linha.id}-capa.jpg`;
+
+    m.aparencia.descansoMidias = [
+      { url: 'https://cdn.teste/outra.jpg', tipo: 'video', video: linha.url },
+    ];
+    let e = await erroDe(m.servico.descartar(QUEM, linha.id));
+    expect(e.getStatus()).toBe(409);
+    m.aparencia.descansoMidias = [{ url: linha.capaUrl, tipo: 'imagem' }];
+    e = await erroDe(m.servico.descartar(QUEM, linha.id));
+    expect(e.getStatus()).toBe(409);
+    expect(m.guardados.has(mp4)).toBe(true);
+
+    m.aparencia.descansoMidias = [];
+    await m.servico.descartar(QUEM, linha.id);
+    expect(m.guardados.has(mp4)).toBe(false);
+    expect(m.guardados.has(capa)).toBe(false);
+    expect(linha).toMatchObject({
+      url: null,
+      chaveArmazenamento: null,
+      capaUrl: null,
+      capaChave: null,
+    });
+  });
+
+  it('a limpeza: o vídeo vencido no carrossel fica; o solto perde o MP4 e a capa', async () => {
+    const um = await videoPelaIa();
+    m.chamar.mockResolvedValueOnce(aceitou({ tarefa: TAREFA_CAPA }));
+    await m.servico.criarVideo(QUEM, pedidoDeVideo({ chave: 'video-0002' }));
+    const outro = m.criacoes[1];
+    passouAVez();
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4));
+    m.chamar.mockResolvedValueOnce(pronto(LINK_MP4));
+    await m.servico.atualizarEmAndamento(T);
+    expect(m.criacoes.map((c) => c.situacao)).toEqual(['feita', 'feita']);
+    for (const c of m.criacoes) c.criadaEm = new Date(Date.now() - 8 * DIA);
+    m.aparencia.descansoMidias = [
+      { url: um.linha.capaUrl, tipo: 'video', video: um.linha.url },
+    ];
+    await m.servico.limpar(T);
+    expect(um.linha.chaveArmazenamento).not.toBeNull();
+    expect(um.linha.capaChave).not.toBeNull();
+    expect(outro).toMatchObject({ chaveArmazenamento: null, capaChave: null });
+    expect([...m.guardados.keys()].sort()).toEqual(
+      [um.linha.chaveArmazenamento, um.linha.capaChave].sort(),
+    );
   });
 });

@@ -7,6 +7,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -34,6 +35,16 @@ export class DescansoMidiaDto {
   @IsOptional()
   @IsIn(['imagem', 'gif', 'video'])
   tipo?: string;
+
+  /**
+   * O MP4 do vídeo (G3 do "Criar com IA"). No vídeo, a `url` é a capa: o totem com o app antigo
+   * mostra a capa como foto; o novo toca o vídeo mudo e mostra a capa enquanto carrega (V6).
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  @Matches(/^https:\/\//i, { message: 'O vídeo precisa de um endereço https.' })
+  video?: string;
 
   /** Chapéu/kicker do slide (ex.: "Feito na brasa"). */
   @IsOptional()
