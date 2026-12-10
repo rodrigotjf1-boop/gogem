@@ -1,7 +1,8 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/util/moeda.dart';
+import '../../../data/catalog/aparencia.dart';
+import '../comum/midia_do_carrossel.dart';
 import '../comum/produto_arte.dart';
 import '../escala.dart';
 import '../kiosk_template.dart';
@@ -12,11 +13,14 @@ const _t = estudioTokens;
 
 /// Um item do palco giratório: foto (recorte ou comum), legenda e a cor do disco.
 class _ItemPalco {
-  const _ItemPalco({required this.cor, this.url, this.nome, this.linha2});
+  const _ItemPalco({required this.cor, this.url, this.nome, this.linha2, this.midia});
   final Color cor;
   final String? url;
   final String? nome;
   final String? linha2;
+
+  /// A mídia da loja (com o vídeo, se houver); nula nos destaques do cardápio.
+  final DescansoMidia? midia;
 }
 
 /// Descanso do Estúdio (docs/03 §6.1): fundo claro com um círculo no canto, o H1
@@ -31,13 +35,28 @@ class EstudioDescanso extends StatefulWidget {
   State<EstudioDescanso> createState() => _EstudioDescansoState();
 }
 
-class _EstudioDescansoState extends State<EstudioDescanso> with SingleTickerProviderStateMixin {
+class _EstudioDescansoState extends State<EstudioDescanso>
+    with SingleTickerProviderStateMixin, CarrosselComVideo<EstudioDescanso> {
   late final AnimationController _troca;
-  Timer? _timer;
   int _atual = 0;
   int? _anterior;
 
   DescansoProps get p => widget.p;
+
+  // O carrossel do palco: só com animação, mais de um item e fora do bloqueio. Foto da loja a
+  // cada `intervaloSeg` (destaques: 3 s); vídeo da loja até o fim.
+  @override
+  bool get carrosselGira => p.mov.anima && !p.bloqueado;
+  @override
+  int get totalDeMidias => _itens.length;
+  @override
+  int get intervaloDasFotos => p.midias.isNotEmpty ? p.intervaloSeg : 3;
+  @override
+  DescansoMidia? get midiaDaVez => _atual < p.midias.length ? p.midias[_atual] : null;
+  @override
+  bool get tocaVideoNoCarrossel => p.mov.video;
+  @override
+  void proximaMidia() => _avancar();
 
   /// Fonte dos itens: as mídias da loja; sem elas, os produtos com selo (com foto
   /// primeiro); sem nenhum, o palco fica só com o disco.
@@ -45,7 +64,7 @@ class _EstudioDescansoState extends State<EstudioDescanso> with SingleTickerProv
     if (p.midias.isNotEmpty) {
       return [
         for (var i = 0; i < p.midias.length; i++)
-          _ItemPalco(cor: corDisco(i), url: p.midias[i].url, nome: p.midias[i].kicker),
+          _ItemPalco(cor: corDisco(i), url: p.midias[i].url, nome: p.midias[i].kicker, midia: p.midias[i]),
       ];
     }
     final comFoto = [
@@ -80,6 +99,7 @@ class _EstudioDescansoState extends State<EstudioDescanso> with SingleTickerProv
       _anterior = null;
     }
     if (old.p.mov.anima != p.mov.anima ||
+        old.p.mov.video != p.mov.video ||
         old.p.bloqueado != p.bloqueado ||
         old.p.intervaloSeg != p.intervaloSeg ||
         old.p.midias.length != p.midias.length ||
@@ -88,14 +108,7 @@ class _EstudioDescansoState extends State<EstudioDescanso> with SingleTickerProv
     }
   }
 
-  /// Timer do carrossel: só com animação, mais de um item e fora do bloqueio.
-  void _agendar() {
-    _timer?.cancel();
-    _timer = null;
-    if (!p.mov.anima || p.bloqueado || _itens.length < 2) return;
-    final seg = p.midias.isNotEmpty ? math.max(2, p.intervaloSeg) : 3;
-    _timer = Timer.periodic(Duration(seconds: seg), (_) => _avancar());
-  }
+  void _agendar() => agendarVez();
 
   void _avancar() {
     if (!mounted) return;
@@ -110,7 +123,7 @@ class _EstudioDescansoState extends State<EstudioDescanso> with SingleTickerProv
 
   @override
   void dispose() {
-    _timer?.cancel();
+    pararVez();
     _troca.dispose();
     super.dispose();
   }
@@ -182,7 +195,7 @@ class _EstudioDescansoState extends State<EstudioDescanso> with SingleTickerProv
           right: 0,
           top: context.dz(820),
           height: context.dz(720),
-          child: _Palco(itens: itens, atual: _atual, anterior: _anterior, troca: _troca, p: p),
+          child: _Palco(itens: itens, atual: _atual, anterior: _anterior, troca: _troca, p: p, vez: chamadasDaVez),
         ),
         Positioned(left: 0, right: 0, bottom: 0, child: _Rodape(p: p)),
       ]);
@@ -252,6 +265,7 @@ class _Palco extends StatelessWidget {
     required this.anterior,
     required this.troca,
     required this.p,
+    required this.vez,
   });
 
   final List<_ItemPalco> itens;
@@ -259,6 +273,9 @@ class _Palco extends StatelessWidget {
   final int? anterior;
   final AnimationController troca;
   final DescansoProps p;
+
+  /// As chamadas do vídeo do item que está entrando (G3).
+  final ChamadasDoVideo vez;
 
   @override
   Widget build(BuildContext context) {
@@ -306,7 +323,13 @@ class _Palco extends StatelessWidget {
                   : child,
             );
           },
-          child: _ArtePalco(item: it),
+          // O vídeo toca só no item que entra; o que sai fica com a capa.
+          child: _ArtePalco(
+            item: it,
+            tocaVideo: entrando && mov.video,
+            repetir: itens.length < 2,
+            vez: vez,
+          ),
         );
 
     Widget legenda(_ItemPalco it, bool entrando) => AnimatedBuilder(
@@ -412,13 +435,40 @@ class _Palco extends StatelessWidget {
 /// O produto do palco: recorte de até 720×540 flutuando, ou a foto comum num círculo
 /// com borda branca centrado no disco.
 class _ArtePalco extends StatelessWidget {
-  const _ArtePalco({required this.item});
+  const _ArtePalco({required this.item, required this.tocaVideo, required this.repetir, required this.vez});
   final _ItemPalco item;
+  final bool tocaVideo;
+  final bool repetir;
+  final ChamadasDoVideo vez;
 
   @override
   Widget build(BuildContext context) {
     final u = item.url?.trim() ?? '';
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final m = item.midia;
+    if (m != null && m.ehVideo && u.isNotEmpty) {
+      // O vídeo da loja (G3) no mesmo círculo da foto, com a capa por baixo.
+      final diametro = context.dz(500);
+      return Align(
+        alignment: const Alignment(0, .1),
+        child: Flutua(
+          child: FotoCirculo(
+            url: u,
+            diametro: diametro,
+            borda: context.dz(12),
+            conteudo: MidiaDoCarrossel(
+              midia: m,
+              tocaVideo: tocaVideo,
+              repetir: repetir,
+              aoComecar: vez.aoComecar,
+              aoTerminar: vez.aoTerminar,
+              aoFalhar: vez.aoFalhar,
+              capa: ImagemEstudio(url: u, memCacheWidth: (diametro * dpr).round()),
+            ),
+          ),
+        ),
+      );
+    }
     if (u.isEmpty) {
       return Align(
         alignment: const Alignment(0, .1),

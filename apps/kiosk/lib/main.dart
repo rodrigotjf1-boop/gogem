@@ -7,6 +7,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:window_manager/window_manager.dart';
 import 'app.dart';
 import 'core/telemetria/telemetria_reporter.dart';
+import 'features/templates/comum/midia_do_carrossel.dart';
+import 'features/templates/comum/tocador_video_player.dart';
 
 /// Trava de quiosque no Windows (bloqueia fechar a janela — Alt+F4). Produção =
 /// true; para testar sem travar, buildar com --dart-define=GOGEM_KIOSK_LOCK=false.
@@ -61,6 +63,8 @@ Future<void> _bootstrap() async {
     // Totem Android: tela cheia imersiva + retrato travado.
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    // O vídeo do carrossel (G3). No Windows não há tocador: a capa fica no lugar.
+    abrirTocadorDeVideo = TocadorVideoPlayer.new;
   }
 
   runApp(const ProviderScope(child: GogemKioskApp()));

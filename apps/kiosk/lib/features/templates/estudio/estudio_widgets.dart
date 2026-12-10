@@ -534,13 +534,16 @@ class _SemFoto extends StatelessWidget {
 
 /// Foto comum (não recortada) num círculo com borda branca e sombra (docs/03 §5).
 class FotoCirculo extends StatelessWidget {
-  const FotoCirculo({super.key, required this.url, required this.diametro, required this.borda});
+  const FotoCirculo({super.key, required this.url, required this.diametro, required this.borda, this.conteudo});
 
   final String? url;
 
   /// Em px de TELA.
   final double diametro;
   final double borda;
+
+  /// No lugar da foto (o vídeo do palco, com a capa por baixo); nulo = a foto da [url].
+  final Widget? conteudo;
 
   @override
   Widget build(BuildContext context) {
@@ -563,7 +566,7 @@ class FotoCirculo extends StatelessWidget {
       child: ClipOval(
         child: ColoredBox(
           color: _t.art,
-          child: ImagemEstudio(url: url, memCacheWidth: (diametro * dpr).round()),
+          child: conteudo ?? ImagemEstudio(url: url, memCacheWidth: (diametro * dpr).round()),
         ),
       ),
     );

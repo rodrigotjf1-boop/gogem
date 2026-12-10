@@ -129,6 +129,76 @@ As três fases do GoGeM vão num ramo só (`feat/graph-carrossel`) e numa PR ún
   desenha o resto da tela de cada tema.
 - No "Vídeo", "Animar com IA" e "Vídeo da loja" aparecem como "em breve": entram na G3.
 
+## G3 — como ficou
+
+- **Servidor** (`apps/api/src/integracoes/graph/`):
+  - `POST /graph/criacoes/video` (o vídeo pela IA): a imagem de partida (foto do catálogo, criada
+    com IA ou mídia do carrossel salvo), o texto do movimento e 4, 6 ou 8 s. O Graph devolve o número
+    da tarefa na hora e a linha fica "criando"; conta os segundos na franquia de vídeo.
+  - `POST /graph/criacoes/video-da-loja` (multipart: `dados` e o arquivo em `video`, MP4, MOV ou
+    WebM até 12 MB, conferido pelos bytes): o trecho de até 15 s vai ao `ajustar_video` do Graph
+    (9:16 ou 1:1 pelo tema, 720p, sem os dados do celular), sem IA e sem franquia.
+  - A consulta dos vídeos em andamento (`atualizarEmAndamento`): cada um no máximo a cada 15 s, a
+    vez pega numa gravação condicional. Pronto, o MP4 vem para o armazenamento do GoGeM; no vídeo da
+    loja, o Graph tira o 1º quadro (a capa). Erro fecha `falhou` com o motivo; falha de rede fica
+    para a próxima. Quem dispara: a leitura da lista (o painel lê de novo a cada 15 s enquanto há um
+    "criando") e a rotina `GraphVideoPoller` (a cada 30 s, até 20 empresas por passada), que traz o
+    vídeo pago mesmo com o painel fechado, antes de o link do Graph vencer (24 h).
+  - A lista diz se a criação contou na franquia (`contaNaFranquia`): a imagem e o vídeo pela IA sim;
+    o GIF e o vídeo da loja, não.
+  - A aparência aceita na mídia `tipo` (`imagem`, `gif`, `video`) e `video` (o MP4, só `https`). No
+    vídeo, a `url` continua sendo a capa.
+- **Banco** (migration `20261210020000_graph_criacoes_video`, só colunas opcionais e idempotente):
+  `tarefa`, `etapa`, `consultadaEm`, `capaUrl`, `capaChave` e `duracaoMs` em `graph_criacoes`, e o
+  índice `(situacao, tipo)` da rotina.
+- **Painel** (`components/criar-com-ia/`):
+  - no "Vídeo", os três jeitos (V1): "Animar com IA" (franquia de vídeo), "Movimento simples" (GIF,
+    grátis) e "Vídeo da loja" (grátis, sem IA), cada um com o motivo quando não dá;
+  - animar com IA: a imagem de partida, o movimento montado pelo GoGeM pelo tema com os detalhes de
+    um toque, 4, 6 ou 8 s com o preço (6 marcado e o que passa da franquia apagado), o formato e a
+    franquia de vídeo no rodapé com o custo deste vídeo;
+  - vídeo da loja: escolher o arquivo, o trecho ("Começa em" e "Termina em", de 1 a 15 s) e o
+    encaixe ("Encher a tela" ou "Caber inteiro");
+  - o vídeo "criando" aparece nas criadas com o tempo que leva; pode fechar a gaveta e, ficando
+    pronto, o painel avisa. A prévia toca o vídeo mudo em volta, por cima da capa; com "reduzir
+    movimento" do aparelho, fica parada com os controles;
+  - "Usar no carrossel" grava a mídia com a capa na `url`, `tipo: 'video'` e o MP4 em `video`; no
+    editor de mídias, o vídeo aparece com a capa, a marca "Vídeo" e "No totem antigo, aparece a capa".
+- **Totem** (`apps/kiosk`, app novo 0.6.10+41):
+  - `DescansoMidia` lê `tipo` e `video` (só `https` com servidor; o resto vira foto com a capa);
+  - `comum/midia_do_carrossel.dart`: a mídia mostra a capa e, por cima, o vídeo quando ele está
+    pronto. O tocador do Android (`comum/tocador_video_player.dart`: o arquivo pelo mesmo cache das
+    fotos e o `video_player`, mudo) é ligado no `main.dart`; no Windows não há tocador e fica a capa.
+    O vídeo que falha (não abre ou quebra no meio) fica 30 min só com a capa; o primeiro download que
+    demora mais de 30 s não conta como falha (a volta seguinte toca do disco);
+  - a vez de cada mídia (V5): foto pelo intervalo do painel, vídeo até o fim (com uma folga de 2 s se
+    o "terminou" não vier) e, se o vídeo não começa no intervalo ou em 10 s, o carrossel segue. Na
+    Vitrine, a barra do story espera o vídeo começar e enche na duração dele;
+  - quem toca (V6): `Movimento.video` = perfil forte com animação ("Reduzido" toca; "Desligado" e o
+    perfil fraco mostram a capa);
+  - nos temas: o descanso padrão (Brasa, Burger e o padrão com carrossel), Brasa 2.0 e Vitrine em
+    tela cheia; Neon e Estúdio no círculo do produto, como a foto.
+- **Testes**: no servidor, as regras, o serviço, a rotina e o Postgres de verdade (com
+  `GRAPH_PG_URL`); no painel, a gaveta do vídeo (8 novos, 19 no arquivo); no totem, 37 novos — a
+  leitura da mídia, quem toca, a peça com um dublê do tocador e o carrossel de cada tema e do
+  descanso padrão. Duas mutações conferidas: o vídeo cortado no intervalo das fotos (reprova Brasa
+  2.0, Neon, Estúdio e o padrão) e a barra da Vitrine no intervalo (reprova a Vitrine).
+
+**Diferenças do protótipo e o que ficou para conferir:**
+
+- A capa do vídeo pela IA é a imagem de partida (o vídeo começa nela), não um quadro tirado depois;
+  a do vídeo da loja é o 1º quadro, tirado pelo Graph.
+- O vídeo pela IA sai sempre vertical (9:16): o modelo do Graph não faz quadrado (V8). Nos temas de
+  produto no centro, o tema recorta o meio (o círculo do Neon e do Estúdio).
+- O Diner mostra as mídias paradas (as três polaroides): fica com a capa.
+- **Perfil do totem:** o totem decide "forte" ou "fraco" por `GOGEM_HW_PROFILE` no build ou, sem
+  ele, por um teste de 64 bits (`(1 << 62) > 0`) que dá sempre verdadeiro no Dart (o inteiro é de
+  64 bits até no Android 32 bits). O `build-apk.yml` não passa `GOGEM_HW_PROFILE`, então todo totem
+  roda como "forte" — também o Tinker Board, que vai tocar o vídeo (e já tinha blur e partículas).
+  Isso é de antes desta fase; corrigir muda o visual dos totens da loja e fica para decisão do dono.
+- O `pubspec.lock` vai sem o `video_player` até ele ser baixado nesta máquina: o CI resolve os
+  pacotes sozinho (`flutter pub get`) e confere o tocador com o pacote de verdade.
+
 ## Custos (estimados; o teste real do G0 confirma)
 
 - Imagem 2K: cerca de R$ 0,30 e conta 1 na franquia de imagens.

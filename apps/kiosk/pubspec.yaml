@@ -1,7 +1,7 @@
 name: gogem_kiosk
 description: "GoGeM - app de autoatendimento (totem) by DMS"
 publish_to: "none"
-version: 0.6.9+40
+version: 0.6.10+41
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -16,6 +16,10 @@ dependencies:
   path: ^1.9.0
   path_provider: ^2.1.3
   cached_network_image: ^3.4.1
+  # O vídeo do carrossel (G3 do "Criar com IA"): o arquivo pelo mesmo cache das fotos e o
+  # tocador do Android (ExoPlayer). Usado só em lib/features/templates/comum/tocador_video_player.dart.
+  flutter_cache_manager: ^3.4.1
+  video_player: ^2.9.2
   package_info_plus: ^8.0.0
   crypto: ^3.0.3
   qr_flutter: ^4.1.0

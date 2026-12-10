@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +13,7 @@ import '../../data/catalog/catalog_models.dart';
 import '../../domain/order/cart.dart';
 import '../gogen/gogen_standby.dart';
 import '../templates/comum/catalogo_dados.dart';
+import '../templates/comum/midia_do_carrossel.dart';
 import '../templates/kiosk_template.dart';
 import '../templates/movimento.dart';
 
@@ -93,6 +93,7 @@ class _DescansoScreenState extends ConsumerState<DescansoScreen>
     final caps = ap.animacaoReduzida ? capsHw.reduzidas : capsHw;
     final t = Theme.of(context).textTheme;
     final anima = !ap.semAnimacao;
+    final mov = Movimento.de(ap, capsHw);
     // PORTÃO 1 — descanso: sem papel/tampa/offline => totem fora de operação.
     final bloqueado = !saude.prontaParaVenda && saude.ultimaChecagem != null;
     final tpl = ap.gogen ? null : templateDe(ap);
@@ -143,7 +144,7 @@ class _DescansoScreenState extends ConsumerState<DescansoScreen>
                 ],
                 intervaloSeg: ap.descansoIntervaloSeg,
                 destaques: _destaques(),
-                mov: Movimento.de(ap, capsHw),
+                mov: mov,
                 bloqueado: bloqueado,
                 onIniciar: (consumo) => _iniciar(consumo, bloqueado: bloqueado),
               )),
@@ -155,6 +156,7 @@ class _DescansoScreenState extends ConsumerState<DescansoScreen>
                   midias: ap.descansoMidias,
                   intervalo: ap.descansoIntervaloSeg,
                   anima: anima,
+                  tocaVideo: mov.video,
                   brasa: ap.editorial,
                   corKicker: ap.corPrimaria)
             else
@@ -310,42 +312,60 @@ class _FundoRobo extends StatelessWidget {
   }
 }
 
-/// Carrossel de mídias da loja (imagens/gifs) com auto-avanço + escurecimento
-/// para os textos ficarem legíveis por cima.
+/// Carrossel de mídias da loja (imagens/gifs/vídeos) com auto-avanço + escurecimento
+/// para os textos ficarem legíveis por cima. Foto: o intervalo do painel; vídeo: até o fim (V5).
 class _Carrossel extends StatefulWidget {
   const _Carrossel({
     required this.midias,
     required this.intervalo,
     required this.anima,
+    required this.tocaVideo,
     required this.brasa,
     required this.corKicker,
   });
   final List<DescansoMidia> midias;
   final int intervalo;
   final bool anima;
+  final bool tocaVideo;
   final bool brasa;
   final Color corKicker;
   @override
   State<_Carrossel> createState() => _CarrosselState();
 }
 
-class _CarrosselState extends State<_Carrossel> {
+class _CarrosselState extends State<_Carrossel> with CarrosselComVideo<_Carrossel> {
   int _i = 0;
-  Timer? _t;
+
+  @override
+  int get totalDeMidias => widget.midias.length;
+  @override
+  int get intervaloDasFotos => widget.intervalo;
+  @override
+  DescansoMidia? get midiaDaVez => widget.midias.isEmpty ? null : widget.midias[_i % widget.midias.length];
+  @override
+  bool get tocaVideoNoCarrossel => widget.tocaVideo;
+  @override
+  void proximaMidia() => setState(() => _i = (_i + 1) % widget.midias.length);
 
   @override
   void initState() {
     super.initState();
-    if (widget.midias.length > 1) {
-      _t = Timer.periodic(Duration(seconds: widget.intervalo), (_) {
-        if (mounted) setState(() => _i = (_i + 1) % widget.midias.length);
-      });
+    agendarVez();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Carrossel old) {
+    super.didUpdateWidget(old);
+    if (old.midias.length != widget.midias.length ||
+        old.intervalo != widget.intervalo ||
+        old.tocaVideo != widget.tocaVideo) {
+      agendarVez();
     }
   }
 
   @override
   void dispose() {
-    _t?.cancel();
+    pararVez();
     super.dispose();
   }
 
@@ -353,6 +373,7 @@ class _CarrosselState extends State<_Carrossel> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final midia = widget.midias[_i % widget.midias.length];
+    final vez = chamadasDaVez;
     // Preset "brasa": escurece mais embaixo (look editorial/steakhouse).
     final topAlpha = widget.brasa ? 0.35 : 0.25;
     final bottomAlpha = widget.brasa ? 0.9 : 0.75;
@@ -360,11 +381,19 @@ class _CarrosselState extends State<_Carrossel> {
       child: Stack(fit: StackFit.expand, children: [
         AnimatedSwitcher(
           duration: Duration(milliseconds: widget.anima ? 500 : 0),
-          child: CachedNetworkImage(
-            key: ValueKey(midia.url),
-            imageUrl: midia.url,
-            fit: BoxFit.cover,
-            errorWidget: (_, __, ___) => const SizedBox.shrink(),
+          child: MidiaDoCarrossel(
+            key: ValueKey('${midia.url}|${midia.video ?? ''}|$_i'),
+            midia: midia,
+            tocaVideo: widget.tocaVideo,
+            repetir: widget.midias.length < 2,
+            aoComecar: vez.aoComecar,
+            aoTerminar: vez.aoTerminar,
+            aoFalhar: vez.aoFalhar,
+            capa: CachedNetworkImage(
+              imageUrl: midia.url,
+              fit: BoxFit.cover,
+              errorWidget: (_, __, ___) => const SizedBox.shrink(),
+            ),
           ),
         ),
         // Escurece de baixo p/ cima (legibilidade dos textos).

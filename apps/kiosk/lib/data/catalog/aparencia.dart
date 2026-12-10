@@ -1,17 +1,30 @@
 import 'package:flutter/material.dart';
 
 /// Uma mídia do descanso (F3): url + legendas editoriais opcionais por slide.
+///
+/// Vídeo (G3 do "Criar com IA", V6): a `url` continua sendo uma IMAGEM — a capa (o primeiro
+/// quadro) — e o MP4 vem em `video`. O app antigo, que só lê a `url`, mostra a capa; o totem
+/// fraco e o com "Animações: Desligado" também. Nenhum totem fica com o slide quebrado.
 class DescansoMidia {
   const DescansoMidia({
     required this.url,
     this.kicker,
     this.titulo,
     this.subtitulo,
+    this.video,
   });
   final String url;
   final String? kicker;
   final String? titulo;
   final String? subtitulo;
+
+  /// O MP4 do slide (só `https`); nulo = foto.
+  final String? video;
+
+  bool get ehVideo => video != null;
+
+  /// A mesma mídia, comparada pelo que se vê: a capa e o vídeo.
+  bool mesmaMidia(DescansoMidia? o) => o != null && o.url == url && o.video == video;
 
   bool get temLegenda =>
       (kicker != null && kicker!.isNotEmpty) ||
@@ -127,6 +140,7 @@ class Aparencia {
               kicker: txt(e['kicker']),
               titulo: txt(e['titulo']),
               subtitulo: txt(e['subtitulo']),
+              video: _videoDaMidia(e),
             ));
           }
         } else if (e is String && e.trim().isNotEmpty) {
@@ -159,6 +173,18 @@ class Aparencia {
       animacoes: s('animacoes') ?? 'cheio',
     );
   }
+}
+
+/// O MP4 de uma mídia do carrossel: só com `tipo: 'video'` e endereço `https` com servidor
+/// (o painel grava o endereço público do armazenamento). Qualquer outra coisa = foto, e o
+/// totem mostra a capa (`url`).
+String? _videoDaMidia(Map<dynamic, dynamic> e) {
+  if (e['tipo']?.toString() != 'video') return null;
+  final v = e['video']?.toString().trim();
+  if (v == null || v.isEmpty) return null;
+  final u = Uri.tryParse(v);
+  if (u == null || u.scheme != 'https' || u.host.isEmpty) return null;
+  return v;
 }
 
 /// "#RRGGBB" (ou "RRGGBB") → Color; inválido → fallback.
