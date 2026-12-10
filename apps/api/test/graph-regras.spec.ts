@@ -158,9 +158,13 @@ describe('o segredo e a página', () => {
     expect(segredoValido(gerarChave('lg', 'graph').chave)).toBe(true);
     expect(segredoValido(gerarChave('lg', 'regem').chave)).toBe(false);
     expect(segredoValido(gerarChave('ap', 'graph').chave)).toBe(false);
-    expect(
-      segredoValido(`${gerarChave('lg', 'graph').chave.slice(0, -1)}x`),
-    ).toBe(false);
+    // O último caractere é sorteado (resumo em base64url): trocar por um fixo
+    // empata com a chave boa 1 vez em 64 — troca sempre por um diferente.
+    for (let i = 0; i < 200; i++) {
+      const boa = gerarChave('lg', 'graph').chave;
+      const ultimo = boa.endsWith('x') ? 'y' : 'x';
+      expect(segredoValido(`${boa.slice(0, -1)}${ultimo}`)).toBe(false);
+    }
   });
 
   it('a página que o Graph devolve vale só na origem dele', () => {
