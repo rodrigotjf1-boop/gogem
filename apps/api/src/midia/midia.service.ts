@@ -1,6 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -89,5 +93,16 @@ export class MidiaService {
       }),
     );
     return `${this.publicBase}/storage/v1/object/public/${this.bucket}/${key}`;
+  }
+
+  /**
+   * Apaga um objeto pela chave (ex.: a criação com IA descartada ou vencida, que não está no
+   * carrossel). Sem armazenamento configurado, não há o que apagar.
+   */
+  async apagar(key: string): Promise<void> {
+    if (!this.s3 || !this.bucket) return;
+    await this.s3.send(
+      new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
   }
 }

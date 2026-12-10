@@ -35,6 +35,8 @@ export const TENANT_SCOPED_MODELS = new Set([
   // "DMS Graph" (G1): a ligação da empresa e o pedido do clique em andamento.
   'GraphLigacao',
   'GraphCliquePedido',
+  // "Criar com IA" do carrossel (G2): as imagens e GIFs pedidos ao Graph.
+  'GraphCriacao',
 ]);
 
 /**

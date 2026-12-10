@@ -1,11 +1,14 @@
 import * as React from 'react';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
+import { CriarComIa } from '@/components/criar-com-ia/criar-com-ia';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { ImageUploadTile } from '@/components/ui/image-upload';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { usePodeEscrever } from '@/auth/auth-context';
+import { ehCriadaComIa, temaDe } from '@/lib/criar-com-ia';
 import { mensagemDeErro } from '@/lib/publicacao';
 import {
   estilosDoTotem,
@@ -238,6 +241,8 @@ export default function ConfiguracoesPage() {
             {form.descansoTipo === 'carrossel' && (
               <MidiasEditor
                 midias={form.descansoMidias}
+                salvas={data?.descansoMidias ?? []}
+                tema={form.temaPreset}
                 onChange={(m) => set('descansoMidias', m)}
               />
             )}
@@ -344,11 +349,20 @@ function SelectField({
 
 function MidiasEditor({
   midias,
+  salvas,
+  tema,
   onChange,
 }: {
   midias: DescansoMidia[];
+  /** O carrossel salvo: o que não está nele leva "Não salva" (o totem ainda não recebeu). */
+  salvas: DescansoMidia[];
+  tema: string;
   onChange: (m: DescansoMidia[]) => void;
 }) {
+  const [aviso, setAviso] = React.useState<string | null>(null);
+  const t = temaDe(tema);
+  const urlsSalvas = new Set(salvas.map((m) => m.url));
+
   function patch(i: number, campo: keyof DescansoMidia, valor: string) {
     const novo = [...midias];
     novo[i] = { ...novo[i], [campo]: valor };
@@ -358,12 +372,23 @@ function MidiasEditor({
   return (
     <div className="space-y-2">
       <Label>Mídias do carrossel</Label>
+      <p className="text-xs text-muted-foreground">
+        Tema em uso: <b className="text-foreground">{t.nome}</b> — {t.uso}.
+      </p>
       <div className="flex flex-wrap gap-3">
         {midias.map((m, i) => (
           <div
             key={i}
             className="w-40 space-y-2 rounded-lg border border-border p-2"
           >
+            {m.url && (ehCriadaComIa(m.url) || !urlsSalvas.has(m.url)) && (
+              <div className="flex flex-wrap gap-1">
+                {ehCriadaComIa(m.url) && <Badge variant="neutral">IA</Badge>}
+                {!urlsSalvas.has(m.url) && (
+                  <Badge variant="outline">Não salva</Badge>
+                )}
+              </div>
+            )}
             <ImageUploadTile
               value={m.url || null}
               onChange={(url) => {
@@ -405,7 +430,17 @@ function MidiasEditor({
           <Plus className="size-5" aria-hidden />
           Adicionar
         </button>
+        <CriarComIa
+          tema={tema}
+          midias={midias}
+          salvas={salvas}
+          onUsar={(m) => onChange([...midias, m])}
+          onAviso={setAviso}
+        />
       </div>
+      <p role="status" className="text-xs text-amber-300">
+        {aviso}
+      </p>
       {midias.length === 0 && (
         <p className="flex items-center gap-1 text-xs text-muted-foreground">
           <Trash2 className="size-3" aria-hidden /> sem mídias — o carrossel cai no

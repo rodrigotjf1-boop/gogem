@@ -79,6 +79,56 @@ As três fases do GoGeM vão num ramo só (`feat/graph-carrossel`) e numa PR ún
     `GOGEM_PAINEL_URL`;
   - o exemplo está em `apps/api/.env.example`.
 
+## G2 — como ficou
+
+- **Servidor** (`apps/api/src/integracoes/graph/`):
+  - `graph-criacao.regras.ts`: a conferência do pedido na borda. O `dados` em JSON (até 20 KB, campo
+    desconhecido recusado pelo nome), a origem (`catalogo`, `upload` ou `sem`) com as combinações que
+    valem para cada uma, até 3 fotos contando a referência, o tipo da foto pelos bytes, 5 MB cada e
+    12 MB somadas, o pedido sem caractere de controle (2.000 letras com foto, 4.000 sem foto), a
+    referência só `https`, e a chave da tentativa. O serviço confere ainda que a referência (e a base
+    do GIF que vem do carrossel) é uma imagem do carrossel SALVO ou uma criada pela própria empresa,
+    e que a criada que está no carrossel salvo não se descarta.
+  - `graph-criacao.service.ts`: a ordem de sempre. A linha da tentativa reservada pela chave
+    (`graph_criacoes`, única por empresa) antes de chamar o Graph; a chave que vai ao Graph é a da
+    linha (`gogem-<id>`), então "Tentar de novo" e a tentativa que parou no meio nunca cobram duas
+    vezes; o resultado copiado para o armazenamento do GoGeM (o totem nunca lê do Graph, D8); a falha
+    fecha a linha `falhou` com o motivo, e a mesma chave pode tentar de novo. As recusas do Graph
+    viram um `motivo` que a tela entende (`recusa`, `franquia`, `ocupado`, `criando`, `ligacao`,
+    `permissao`, `graph`).
+  - `baixar-imagem.ts`: as fotos do catálogo e a referência baixadas com proteção. Só `https`, o
+    endereço conferido na hora da conexão (IPv4 e IPv6 internos, inclusive o IPv4 dentro do IPv6, que
+    o `URL` do Node reescreve em hexadecimal), sem seguir redirecionamento, com tamanho e prazo.
+  - A limpeza dos 7 dias roda ao ler a lista, poucas por vez e só da própria empresa: as descartadas e
+    as vencidas perdem o arquivo, menos as que estão no carrossel salvo.
+- **Banco** (migration `20261210010000_graph_criacoes`): `graph_criacoes`, com a chave única por
+  empresa e o índice por data. Isolada por empresa pelo middleware.
+- **Rotas** (`/graph/criacoes`, gerente e acima): `GET` (as criações dos últimos 7 dias),
+  `POST imagem` (formulário com `dados` e até 3 `fotos`), `POST gif` e `DELETE :id` (descartar).
+- **Painel**:
+  - o quadro "Criar com IA" ao lado de "Adicionar", em Configurações › Aparência › Mídias do
+    carrossel (`components/criar-com-ia/`). Só aparece para quem edita a aparência e com o DMS Graph
+    neste servidor; diz a situação (ligue o Graph, falta permissão, sem franquia, acabaram as do mês,
+    criando) e quantas criadas faltam usar;
+  - a gaveta (`components/ui/gaveta.tsx`, a primeira do painel) com "Imagem" e "Vídeo". Na imagem:
+    de onde partir (fotos do catálogo, enviar fotos ou sem foto), seguir o estilo de uma mídia do
+    carrossel, o pedido montado pelo GoGeM pelo tema (sem IA e sem custo) com os detalhes de um
+    toque, o formato do tema e a legenda. No vídeo: só o movimento simples (GIF), a partir de um
+    produto, de uma criada ou de uma mídia do carrossel;
+  - as criadas com a prévia no tema, "Usar no carrossel" (entra no fim, com "IA" e "Não salva" até
+    salvar a aparência) e "Descartar" com a confirmação;
+  - a franquia do mês no rodapé, que anda com a resposta do Graph sem ler de novo.
+- **Testes**: as regras e a proteção do download (25), o serviço com o banco em memória (30), a
+  migration e o isolamento num Postgres de verdade (4, com `GRAPH_PG_URL`) e a gaveta no painel (11).
+  No painel, o envio de fotos é conferido na saída do cliente da API: o jsdom não entrega o arquivo
+  ao dublê de rede.
+
+**Diferenças do protótipo:**
+
+- A prévia no totem é simplificada: o formato do tema, a mídia cobrindo e a legenda embaixo. Não
+  desenha o resto da tela de cada tema.
+- No "Vídeo", "Animar com IA" e "Vídeo da loja" aparecem como "em breve": entram na G3.
+
 ## Custos (estimados; o teste real do G0 confirma)
 
 - Imagem 2K: cerca de R$ 0,30 e conta 1 na franquia de imagens.

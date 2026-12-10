@@ -39,7 +39,7 @@ const PRAZO_DAS_CAPACIDADES_MS = 8_000;
  * A versão da integração do GoGeM com o Graph, dita no cabeçalho do cliente MCP (o registro de
  * chamadas de lá mostra). Sobe quando o GoGeM passa a usar outra coisa da porta (G2, G3).
  */
-const VERSAO_DO_CLIENTE = '1';
+const VERSAO_DO_CLIENTE = '2';
 
 /**
  * A PORTA DO DMS GRAPH no GoGeM (G1): o cliente MCP com o token do DMS ID do aplicativo do GoGeM

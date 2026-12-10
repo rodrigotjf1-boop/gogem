@@ -809,3 +809,41 @@ model GraphCliquePedido {
   @@index([venceEm])
   @@map("graph_clique_pedidos")
 }
+
+// "Criar com IA" do carrossel (G2): cada imagem ou GIF pedido ao DMS Graph. Guarda quem pediu o
+// quê (D9) e a mídia copiada para o armazenamento do GoGeM (D8: o totem nunca lê do Graph). As
+// não usadas aparecem por 7 dias; descartada ou vencida, fora do carrossel, sai (arquivo e linha).
+model GraphCriacao {
+  id                 String    @id @default(uuid())
+  tenantId           String
+  // a chave da tentativa (do painel): repetir com a mesma não cria nem cobra de novo
+  chave              String
+  // 'imagem' | 'gif'
+  tipo               String
+  // 'editar_imagem' | 'criar_imagem' | 'animar_imagem'
+  ferramenta         String
+  // 'criando' | 'feita' | 'falhou'
+  situacao           String
+  // o pedido enviado (o texto; o GIF não tem)
+  pedido             String?
+  // o resumo do que foi pedido: a mesma chave só vale para o mesmo pedido
+  pedidoHash         String
+  // '9:16' | '1:1' | '16:9'
+  formato            String?
+  url                String?
+  chaveArmazenamento String?
+  mimeType           String?
+  bytes              Int?
+  erro               String?
+  criadaPorId        String?
+  criadaPorNome      String?
+  criadaEm           DateTime  @default(now())
+  atualizadaEm       DateTime  @default(now())
+  descartadaEm       DateTime?
+  // a última vez que a limpeza olhou esta linha (a que está no carrossel fica e vai para o fim)
+  conferidaEm        DateTime?
+
+  @@unique([tenantId, chave])
+  @@index([tenantId, criadaEm])
+  @@map("graph_criacoes")
+}
