@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cleanup,
   fireEvent,
@@ -151,18 +151,45 @@ async function abrirGaveta() {
   return screen.findByRole('dialog', { name: 'Criar com IA' });
 }
 
-/** O corpo do formulário de imagem: o `dados` em JSON e os nomes das fotos. */
-async function lerImagem(request: Request) {
-  const form = await request.formData();
-  return {
-    dados: JSON.parse(String(form.get('dados'))) as Record<string, unknown>,
-    fotos: form.getAll('fotos').map((f) => (f as File).name),
-  };
+interface PedidoEnviado {
+  dados: Record<string, unknown>;
+  fotos: File[];
+}
+
+/**
+ * O formulário de imagem conferido na SAÍDA do cliente da API (ERR-056): o XHR do jsdom não leva o
+ * `FormData` ao msw de forma confiável — com arquivo a chamada fica parada, e no Node 24 do CI nem o
+ * campo de texto chega como multipart. `responder` faz o papel do servidor; status ≥ 400 vira o erro
+ * do axios (com `response`, como a tela lê).
+ */
+function espiarImagem(
+  responder: (p: PedidoEnviado) => { status?: number; data: unknown },
+) {
+  return vi
+    .spyOn(api, 'post')
+    .mockImplementation(async (url: string, corpo?: unknown) => {
+      if (url !== '/graph/criacoes/imagem') throw new Error(`POST ${url}`);
+      const f = corpo as FormData;
+      const r = responder({
+        dados: JSON.parse(String(f.get('dados'))) as Record<string, unknown>,
+        fotos: f.getAll('fotos') as File[],
+      });
+      const status = r.status ?? 200;
+      if (status >= 400)
+        throw Object.assign(new Error(`HTTP ${status}`), {
+          response: { status, data: r.data },
+        });
+      return { data: r.data };
+    });
 }
 
 beforeEach(() => {
   clearToken();
   queryClient.clear();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('Criar com IA · situação e sugestão (sem tela)', () => {
@@ -260,23 +287,20 @@ describe('Criar com IA · a gaveta', () => {
   });
 
   it('cria pelo catálogo com a sugestão do tema, usa no carrossel e salva com a legenda', async () => {
-    let enviado: Awaited<ReturnType<typeof lerImagem>> | null = null;
+    let enviado: PedidoEnviado | null = null;
     let salvo: Record<string, unknown> | null = null;
     let lista: unknown[] = [];
+    espiarImagem((p) => {
+      enviado = p;
+      const c = criacao({ pedido: p.dados.pedido });
+      lista = [c];
+      return { data: { criacao: c, franquia: { usados: 4, total: 50 } } };
+    });
     montar();
     server.use(
       http.get(`${API}/graph/criacoes`, () =>
         HttpResponse.json({ criacoes: lista }),
       ),
-      http.post(`${API}/graph/criacoes/imagem`, async ({ request }) => {
-        enviado = await lerImagem(request);
-        const c = criacao({ pedido: enviado.dados.pedido });
-        lista = [c];
-        return HttpResponse.json({
-          criacao: c,
-          franquia: { usados: 4, total: 50 },
-        });
-      }),
       http.put(`${API}/aparencia`, async ({ request }) => {
         salvo = (await request.json()) as Record<string, unknown>;
         return HttpResponse.json({ ...APARENCIA, ...salvo });
@@ -354,22 +378,21 @@ describe('Criar com IA · a gaveta', () => {
   it('o Graph não respondeu: "Tentar de novo" manda a MESMA chave (não cobra duas vezes)', async () => {
     const chaves: string[] = [];
     let lista: unknown[] = [];
+    espiarImagem(({ dados }) => {
+      chaves.push(String(dados.chave));
+      if (chaves.length === 1)
+        return {
+          status: 503,
+          data: { message: 'O DMS Graph não respondeu agora.', motivo: 'graph' },
+        };
+      lista = [criacao()];
+      return { data: { criacao: lista[0], franquia: null } };
+    });
     montar();
     server.use(
       http.get(`${API}/graph/criacoes`, () =>
         HttpResponse.json({ criacoes: lista }),
       ),
-      http.post(`${API}/graph/criacoes/imagem`, async ({ request }) => {
-        const { dados } = await lerImagem(request);
-        chaves.push(String(dados.chave));
-        if (chaves.length === 1)
-          return HttpResponse.json(
-            { message: 'O DMS Graph não respondeu agora.', motivo: 'graph' },
-            { status: 503 },
-          );
-        lista = [criacao()];
-        return HttpResponse.json({ criacao: lista[0], franquia: null });
-      }),
     );
     const gaveta = await abrirGaveta();
     fireEvent.click(
@@ -457,21 +480,18 @@ describe('Criar com IA · a gaveta', () => {
   });
 
   it('envia fotos novas: a recusada aparece e trava; a boa vai no formulário, sem produto', async () => {
-    // O jsdom não tem as prévias de arquivo do navegador, e o XHR dele não entrega um arquivo ao
-    // dublê de rede (a chamada fica parada): o formulário é conferido na saída do cliente da API.
+    // O jsdom não tem as prévias de arquivo do navegador (simuladas aqui); o formulário é conferido
+    // na saída do cliente da API (ERR-056).
     const soltas: string[] = [];
     let n = 0;
     const antes = { criar: URL.createObjectURL, soltar: URL.revokeObjectURL };
     URL.createObjectURL = vi.fn(() => `blob:prevista-${n++}`);
     URL.revokeObjectURL = vi.fn((u: string) => void soltas.push(u));
-    let enviado: FormData | null = null;
-    const post = vi
-      .spyOn(api, 'post')
-      .mockImplementation(async (url: string, corpo?: unknown) => {
-        if (url !== '/graph/criacoes/imagem') throw new Error(`POST ${url}`);
-        enviado = corpo as FormData;
-        return { data: { criacao: criacao(), franquia: null } };
-      });
+    let enviado: PedidoEnviado | null = null;
+    espiarImagem((p) => {
+      enviado = p;
+      return { data: { criacao: criacao(), franquia: null } };
+    });
     try {
       montar();
       const gaveta = await abrirGaveta();
@@ -508,21 +528,17 @@ describe('Criar com IA · a gaveta', () => {
         within(gaveta).getByRole('button', { name: 'Criar imagem' }),
       );
       await waitFor(() => expect(enviado).not.toBeNull());
-      const dados = JSON.parse(String(enviado!.get('dados'))) as Record<
-        string,
-        unknown
-      >;
+      const { dados, fotos } = enviado!;
       expect(dados.origem).toBe('upload');
       expect('produtoIds' in dados).toBe(false);
       expect('referenciaUrl' in dados).toBe(false);
       expect(dados.pedido).toBe(pedido.value);
       // só a foto boa vai ao servidor; a recusada ficou de fora
-      expect(enviado!.getAll('fotos')).toEqual([boa]);
+      expect(fotos).toEqual([boa]);
     } finally {
       // desmonta ANTES de devolver: ao sair, a gaveta solta as prévias que ficaram
       cleanup();
       expect(soltas).toEqual(['blob:prevista-0', 'blob:prevista-1']);
-      post.mockRestore();
       URL.createObjectURL = antes.criar;
       URL.revokeObjectURL = antes.soltar;
     }
