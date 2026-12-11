@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/util/moeda.dart';
 import '../../../data/catalog/aparencia.dart';
 import '../../catalogo/produto_imagem.dart';
+import '../comum/midia_do_carrossel.dart';
 import '../escala.dart';
 import '../kiosk_template.dart';
 import 'brasa2_tokens.dart';
@@ -30,15 +31,28 @@ class Brasa2Descanso extends StatefulWidget {
   State<Brasa2Descanso> createState() => _Brasa2DescansoState();
 }
 
-class _Brasa2DescansoState extends State<Brasa2Descanso> with TickerProviderStateMixin {
+class _Brasa2DescansoState extends State<Brasa2Descanso>
+    with TickerProviderStateMixin, CarrosselComVideo<Brasa2Descanso> {
   late final AnimationController _kenBurns;
   late final AnimationController _anel;
-  Timer? _trocaMidia;
   Timer? _trocaFrase;
   int _midia = 0;
   int _frase = 0;
 
   DescansoProps get p => widget.p;
+
+  // Várias mídias: foto a cada `intervaloSeg`, vídeo até o fim (com animação desligada, troca
+  // seca — como o carrossel padrão da loja).
+  @override
+  int get totalDeMidias => p.midias.length;
+  @override
+  int get intervaloDasFotos => p.intervaloSeg;
+  @override
+  DescansoMidia? get midiaDaVez => _midiaAtual;
+  @override
+  bool get tocaVideoNoCarrossel => p.mov.video;
+  @override
+  void proximaMidia() => setState(() => _midia = (_midia + 1) % p.midias.length);
 
   @override
   void initState() {
@@ -47,13 +61,7 @@ class _Brasa2DescansoState extends State<Brasa2Descanso> with TickerProviderStat
     _anel = AnimationController(vsync: this, duration: p.mov.d(1800));
     if (p.mov.anima) _kenBurns.repeat(reverse: true);
     _ajustarAnel();
-    // Várias mídias: trocam a cada `intervaloSeg` (com animação desligada, troca seca —
-    // como o carrossel padrão da loja).
-    if (p.midias.length > 1) {
-      _trocaMidia = Timer.periodic(Duration(seconds: p.intervaloSeg < 2 ? 2 : p.intervaloSeg), (_) {
-        if (mounted) setState(() => _midia = (_midia + 1) % p.midias.length);
-      });
-    }
+    agendarVez();
     // Letreiro de ofertas: 3,2 s por frase; sem animação, fica só a primeira.
     if (p.mov.anima && _frases.length > 1) {
       _trocaFrase = Timer.periodic(p.mov.d(3200), (_) {
@@ -74,11 +82,16 @@ class _Brasa2DescansoState extends State<Brasa2Descanso> with TickerProviderStat
   void didUpdateWidget(covariant Brasa2Descanso old) {
     super.didUpdateWidget(old);
     if (old.p.bloqueado != p.bloqueado) _ajustarAnel();
+    if (old.p.midias.length != p.midias.length ||
+        old.p.intervaloSeg != p.intervaloSeg ||
+        old.p.mov.video != p.mov.video) {
+      agendarVez();
+    }
   }
 
   @override
   void dispose() {
-    _trocaMidia?.cancel();
+    pararVez();
     _trocaFrase?.cancel();
     _kenBurns.dispose();
     _anel.dispose();
@@ -106,14 +119,29 @@ class _Brasa2DescansoState extends State<Brasa2Descanso> with TickerProviderStat
   Widget build(BuildContext context) {
     final tela = MediaQuery.sizeOf(context);
     final foto = _fotoAtual;
+    final m = _midiaAtual;
+    final vez = chamadasDaVez;
     return Brasa2Texto(
       child: Stack(fit: StackFit.expand, children: [
         const ColoredBox(color: brasa2FundoDescanso),
         AnimatedSwitcher(
           duration: p.mov.anima ? p.mov.d(1200) : Duration.zero,
           child: KeyedSubtree(
-            key: ValueKey(foto ?? 'arte-padrao'),
-            child: foto == null ? const _ArtePadrao() : _FotoKenBurns(url: foto, kb: _kenBurns, anima: p.mov.anima),
+            key: ValueKey('${foto ?? 'arte-padrao'}|${m?.video ?? ''}|$_midia'),
+            child: foto == null
+                ? const _ArtePadrao()
+                : m == null
+                    ? _FotoKenBurns(url: foto, kb: _kenBurns, anima: p.mov.anima)
+                    // A capa com o zoom lento por baixo; o vídeo, quando toca, cobre a tela.
+                    : MidiaDoCarrossel(
+                        midia: m,
+                        tocaVideo: p.mov.video,
+                        repetir: p.midias.length < 2,
+                        aoComecar: vez.aoComecar,
+                        aoTerminar: vez.aoTerminar,
+                        aoFalhar: vez.aoFalhar,
+                        capa: _FotoKenBurns(url: foto, kb: _kenBurns, anima: p.mov.anima),
+                      ),
           ),
         ),
         const DecoratedBox(

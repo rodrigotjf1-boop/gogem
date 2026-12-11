@@ -13,6 +13,11 @@ import { apiGet, apiPut } from '@/lib/api';
 export interface DescansoMidia {
   url: string;
   tipo?: 'imagem' | 'gif' | 'video';
+  /**
+   * O MP4 do slide de vídeo (G3). A `url` continua sendo a CAPA (o primeiro quadro), para o totem com o
+   * app antigo ou fraco mostrar a imagem; o totem novo toca o vídeo por cima dela.
+   */
+  video?: string;
   /** Legendas do slide (F3) — opcionais. */
   kicker?: string;
   titulo?: string;

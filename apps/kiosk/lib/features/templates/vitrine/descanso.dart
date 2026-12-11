@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/util/moeda.dart';
+import '../../../data/catalog/aparencia.dart';
+import '../comum/midia_do_carrossel.dart';
 import '../comum/produto_arte.dart';
 import '../escala.dart';
 import '../kiosk_template.dart';
@@ -11,11 +13,14 @@ import 'vitrine_ui.dart';
 
 /// Um story do descanso: foto + legenda (kicker, título e preço).
 class _Slide {
-  const _Slide({this.url, this.kicker, this.titulo, this.preco});
+  const _Slide({this.url, this.kicker, this.titulo, this.preco, this.midia});
   final String? url;
   final String? kicker;
   final String? titulo;
   final String? preco;
+
+  /// A mídia da loja (com o vídeo, se houver); nula nos stories dos produtos.
+  final DescansoMidia? midia;
 }
 
 /// Descanso do Vitrine (docs/templates/02 §6.1): stories em tela cheia com barras de
@@ -32,7 +37,7 @@ class VitrineDescanso extends StatefulWidget {
     if (p.midias.isNotEmpty) {
       return [
         for (final m in p.midias.take(6))
-          _Slide(url: m.url, kicker: m.kicker, titulo: m.titulo, preco: m.subtitulo),
+          _Slide(url: m.url, kicker: m.kicker, titulo: m.titulo, preco: m.subtitulo, midia: m),
       ];
     }
     final comFoto = [
@@ -62,7 +67,16 @@ class _VitrineDescansoState extends State<VitrineDescanso> with TickerProviderSt
   int _atual = 0;
   int _n = 0;
 
+  /// Story de vídeo (G3): a barra espera o vídeo começar e então enche na duração dele (V5).
+  /// Se ele não começa em [esperaMinimaNoCarrossel] (ou no intervalo, o que for maior), segue.
+  Timer? _esperaVideo;
+
+  /// A vez do story: as chamadas de um vídeo que já saiu não mexem na barra de agora.
+  int _vezDoStory = 0;
+
   Movimento get _mov => widget.p.mov;
+
+  Duration get _intervalo => Duration(seconds: widget.p.intervaloSeg.clamp(2, 60));
 
   @override
   void initState() {
@@ -85,11 +99,12 @@ class _VitrineDescansoState extends State<VitrineDescanso> with TickerProviderSt
     final mudou = n != _n ||
         old.p.intervaloSeg != widget.p.intervaloSeg ||
         old.p.mov.anima != widget.p.mov.anima ||
+        old.p.mov.video != widget.p.mov.video ||
         old.p.bloqueado != widget.p.bloqueado;
     if (mudou) {
       _n = n;
       if (_atual >= n) _atual = 0;
-      _progresso.duration = Duration(seconds: widget.p.intervaloSeg.clamp(2, 60));
+      _progresso.duration = _intervalo;
       _configurar();
     }
   }
@@ -101,10 +116,13 @@ class _VitrineDescansoState extends State<VitrineDescanso> with TickerProviderSt
   void _configurar() {
     _troca?.cancel();
     _troca = null;
+    _esperaVideo?.cancel();
+    _esperaVideo = null;
+    _vezDoStory++;
     _progresso.stop();
     if (_n > 1) {
       if (_mov.anima) {
-        _progresso.forward(from: 0);
+        _comecarStory();
       } else {
         _troca = Timer.periodic(Duration(seconds: widget.p.intervaloSeg.clamp(2, 60)), (_) {
           if (mounted) setState(() => _atual = (_atual + 1) % _n);
@@ -123,11 +141,59 @@ class _VitrineDescansoState extends State<VitrineDescanso> with TickerProviderSt
   void _proximo() {
     if (!mounted || _n < 2) return;
     setState(() => _atual = (_atual + 1) % _n);
-    _progresso.forward(from: 0);
+    _comecarStory();
+  }
+
+  /// Foto: a barra enche no intervalo. Vídeo que vai tocar: a barra fica parada até ele
+  /// começar (`_videoComecou`).
+  void _comecarStory() {
+    _esperaVideo?.cancel();
+    _esperaVideo = null;
+    _vezDoStory++;
+    final slides = VitrineDescanso._slides(widget.p);
+    final slide = slides.isEmpty ? null : slides[_atual % slides.length];
+    if (vaiTocarVideo(slide?.midia, tocaVideo: _mov.video)) {
+      _progresso
+        ..stop()
+        ..value = 0;
+      final g = _vezDoStory;
+      final espera = _intervalo > esperaMinimaNoCarrossel ? _intervalo : esperaMinimaNoCarrossel;
+      _esperaVideo = Timer(espera, () {
+        if (mounted && g == _vezDoStory) _proximo();
+      });
+    } else {
+      _progresso.duration = _intervalo;
+      _progresso.forward(from: 0);
+    }
+  }
+
+  /// As chamadas do vídeo do story de agora.
+  ChamadasDoVideo _chamadasDoStory() {
+    final g = _vezDoStory;
+    bool vale() => mounted && g == _vezDoStory && _n > 1 && _mov.anima;
+    return (
+      aoComecar: (d) {
+        if (!vale()) return;
+        _esperaVideo?.cancel();
+        _esperaVideo = null;
+        _progresso.duration = d > Duration.zero ? d : _intervalo;
+        _progresso.forward(from: 0);
+      },
+      // O fim do vídeo e a barra cheia chegam juntos: quem vira o story é a barra.
+      aoTerminar: () {},
+      aoFalhar: () {
+        if (!vale()) return;
+        _esperaVideo?.cancel();
+        _esperaVideo = null;
+        _progresso.duration = _intervalo;
+        _progresso.forward(from: 0);
+      },
+    );
   }
 
   @override
   void dispose() {
+    _esperaVideo?.cancel();
     _troca?.cancel();
     _progresso.dispose();
     _pulso.dispose();
@@ -141,6 +207,7 @@ class _VitrineDescansoState extends State<VitrineDescanso> with TickerProviderSt
     final atual = slides.isEmpty ? 0 : _atual % slides.length;
     final slide = slides.isEmpty ? const _Slide() : slides[atual];
     final cheio = vitrineMovimentoCheio(_mov);
+    final vez = _chamadasDoStory();
 
     return ColoredBox(
       color: const Color(0xFF000000),
@@ -153,7 +220,18 @@ class _VitrineDescansoState extends State<VitrineDescanso> with TickerProviderSt
           AnimatedSwitcher(
             duration: _mov.anima ? _mov.d(1200) : Duration.zero,
             layoutBuilder: (cur, ant) => Stack(fit: StackFit.expand, children: [...ant, if (cur != null) cur]),
-            child: _FotoSlide(key: ValueKey('story-$atual'), url: slide.url, mov: _mov, kenBurns: cheio),
+            child: slide.midia != null && slide.midia!.ehVideo
+                ? MidiaDoCarrossel(
+                    key: ValueKey('story-$atual'),
+                    midia: slide.midia!,
+                    tocaVideo: _mov.video,
+                    repetir: slides.length < 2,
+                    aoComecar: vez.aoComecar,
+                    aoTerminar: vez.aoTerminar,
+                    aoFalhar: vez.aoFalhar,
+                    capa: _FotoSlide(url: slide.url, mov: _mov, kenBurns: cheio),
+                  )
+                : _FotoSlide(key: ValueKey('story-$atual'), url: slide.url, mov: _mov, kenBurns: cheio),
           ),
           const IgnorePointer(
             child: DecoratedBox(

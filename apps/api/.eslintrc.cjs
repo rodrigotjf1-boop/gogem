@@ -15,7 +15,14 @@ module.exports = {
   env: {
     node: true,
   },
-  ignorePatterns: ['.eslintrc.cjs', 'dist', 'node_modules'],
+  // `src/dms/integracao-dms.ts` é a CÓPIA do pacote comum da DMS (hub, ADR-002): não se edita aqui,
+  // nem para o formato — muda no hub e se copia de novo.
+  ignorePatterns: [
+    '.eslintrc.cjs',
+    'dist',
+    'node_modules',
+    'src/dms/integracao-dms.ts',
+  ],
   rules: {
     '@typescript-eslint/interface-name-prefix': 'off',
     '@typescript-eslint/explicit-function-return-type': 'off',

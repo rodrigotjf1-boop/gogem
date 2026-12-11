@@ -15,6 +15,7 @@ class Movimento {
     this.particulas = true,
     this.blur = true,
     this.escala = 1.0,
+    this.video = false,
   });
 
   /// Tudo parado: testes e `animacoes: off`.
@@ -31,12 +32,19 @@ class Movimento {
       particulas: caps.enableParticles,
       blur: caps.enableBlur,
       escala: caps.animationScale <= 0 ? 1.0 : caps.animationScale,
+      // V6: o perfil fraco mostra a capa. "Reduzido" ainda toca (o vídeo é a mídia da loja,
+      // não um enfeite); "Desligado" já saiu acima.
+      video: hw.profile == HardwareProfile.high,
     );
   }
 
   final bool anima;
   final bool particulas;
   final bool blur;
+
+  /// O carrossel pode tocar o vídeo da mídia (G3). Falso = mostra a capa. Ainda depende de o
+  /// aparelho ter um tocador (`abrirTocadorDeVideo`, ligado no `main.dart` só no Android).
+  final bool video;
 
   /// 1.0 normal; 0.6 no perfil fraco ou em "reduzido".
   final double escala;

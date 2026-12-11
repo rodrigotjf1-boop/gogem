@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GoGeM — Criar mídia do carrossel com IA</title>
+<meta name="claude:search" content="Protótipo navegável do painel do GoGeM para criar com IA, pelo DMS Graph, as imagens e os vídeos do carrossel da tela de descanso do totem. Mostra a gaveta Criar com IA com imagem ou vídeo, fotos do catálogo, a sugestão do pedido montada pelo tema, a duração, a legenda, a franquia e a prévia no totem, a ligação do DMS Graph em Integrações e as decisões para aprovar. Visual escuro de painel administrativo, verde e âmbar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Tektur:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: painel de trabalho do GoGeM, direto, em pt-BR, sem enfeite
+   IDEA: o próprio painel do GoGeM com a gaveta aberta, ao lado do totem que mostra a mídia
+   PICTURE: o editor do carrossel e a prévia do totem 9:16 no tema escolhido, com a foto ou o vídeo tocando
+   COLOUR and TYPE: verde-escuro do GoGeM, âmbar de ação, menta de sucesso; Tektur nos títulos, Manrope no corpo
+   LAYOUT: abas no topo; tela e prévia lado a lado, empilham no estreito; gaveta à direita, folha inteira no celular */
+:root{color-scheme:dark;--bg:#0F1713;--bg2:#0A110D;--card:#16211B;--card2:#1D2A23;--line:#2A3A31;--ink:#E9F1EC;--mut:#A3B5AA;--amb:#FFC24B;--mint:#3ECF8E;--red:#FF7A6E;--r:10px}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Tektur,Manrope,system-ui,sans-serif;font-weight:600;line-height:1.1;margin:0}
+h1{font-size:clamp(28px,4.2vw,44px);text-wrap:balance;max-width:24ch}
+h2{font-size:24px;text-wrap:balance}h3{font-size:17px}
+p{margin:0}
+.sm{font-size:14px}.muted{color:var(--mut)}.amb{color:var(--amb)}.okc{color:var(--mint)}.err{color:var(--red)}
+a{color:var(--amb)}
+:focus-visible{outline:2px solid var(--amb);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.top{background:var(--bg2);border-bottom:1px solid var(--line);padding:28px 0 0}
+.status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.lead{max-width:72ch;color:var(--mut);margin:12px 0 18px}
+.tabs{display:flex;flex-wrap:wrap;gap:2px}
+.tabs a{color:var(--mut);text-decoration:none;padding:11px 14px;border-bottom:3px solid transparent;font-weight:700;min-height:44px}
+.tabs a[aria-current=page]{color:var(--ink);border-color:var(--amb)}
+@media(max-width:600px){.tabs a{padding:10px 10px;font-size:15px}.larga{display:none}}
+main{padding:24px 0 72px}
+.view[hidden]{display:none}
+.stackv{display:grid;gap:18px}
+.lead2{max-width:72ch;color:var(--mut)}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:700;border-radius:99px;padding:1px 9px;border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+.tag.mint{color:var(--mint);border-color:rgba(62,207,142,.4);background:rgba(62,207,142,.08)}
+.tag.amb{color:var(--amb);border-color:rgba(255,194,75,.45);background:rgba(255,194,75,.08)}
+.tag.red{color:var(--red);border-color:rgba(255,122,110,.45);background:rgba(255,122,110,.08)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font:700 15px Manrope,system-ui,sans-serif;cursor:pointer;text-decoration:none}
+.btn:hover{border-color:#41594B}
+.btn.pri{background:var(--amb);border-color:var(--amb);color:#1D1606}
+.btn.pri:hover{background:#FFD173}
+.btn.ghost{background:transparent}
+.btn.danger{background:transparent;color:var(--red);border-color:rgba(255,122,110,.45)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn .ic{width:18px;height:18px}
+.lnk{background:none;border:0;color:var(--amb);font:inherit;font-weight:700;cursor:pointer;padding:8px 0;text-decoration:underline;text-underline-offset:3px}
+select,.in{font:16px Manrope,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-height:44px;width:100%}
+textarea.in{resize:vertical;line-height:1.5;min-height:170px}
+input[type=range]{width:100%;min-height:44px;accent-color:#FFC24B}
+.lbl{font-size:14px;font-weight:700;color:var(--mut)}
+.row-sb{display:flex;flex-wrap:wrap;gap:6px 10px;justify-content:space-between;align-items:center}
+.fld{display:grid;gap:4px}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px;display:grid;gap:14px}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;border:1px dashed #4A5D52;border-radius:12px;padding:12px 14px;margin-bottom:16px;background:#121B16}
+.ctrl-t{flex-basis:100%;font-size:13px;color:var(--mut)}
+.ctrl label{display:grid;gap:4px;font-size:13px;color:var(--mut);flex:1 1 170px}
+.app{display:grid;grid-template-columns:200px minmax(0,1fr) 290px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg)}
+.side{background:#0C1912;border-right:1px solid var(--line);padding:18px 10px;display:flex;flex-direction:column;gap:2px}
+.brand{display:flex;gap:8px;align-items:center;font:700 20px Tektur,sans-serif;padding:0 8px 14px}
+.brand svg{width:24px;height:24px}
+.nav{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;color:var(--mut);font-size:15px}
+.nav i{width:7px;height:7px;border-radius:2px;background:currentColor;opacity:.55}
+.nav.on{background:#1A2B21;color:var(--ink)}
+.pg{padding:22px;display:grid;gap:16px;align-content:start}
+.tot{border-left:1px solid var(--line);padding:22px 20px;background:#0C1410;display:grid;gap:12px;align-content:start;justify-items:center}
+.tvw{width:100%;max-width:250px}
+.tvnav{display:flex;gap:8px;align-items:center}
+@media(max-width:1150px){.app{grid-template-columns:180px minmax(0,1fr)}.tot{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:760px){.app{grid-template-columns:minmax(0,1fr)}.side{flex-direction:row;flex-wrap:wrap;align-items:center;border-right:0;border-bottom:1px solid var(--line);padding:10px}.brand{padding:0 8px 0 4px}.side .nav:not(.on){display:none}.pg{padding:14px}}
+.mgrid{display:flex;flex-wrap:wrap;gap:12px}
+.mc{width:160px;border:1px solid var(--line);border-radius:10px;padding:8px;display:grid;gap:6px;background:var(--bg);align-content:start}
+.mc .in{min-height:38px;padding:6px 8px;font-size:16px}
+.mth{position:relative;aspect-ratio:9/16;border-radius:8px;overflow:hidden;background:#000}
+.mth.sq{aspect-ratio:1}
+.mth svg,.th svg,.rf svg,.pv svg,.tv svg{width:100%;height:100%;display:block}
+.mx{position:absolute;top:6px;right:6px;width:40px;height:40px;border-radius:50%;border:0;background:rgba(0,0,0,.62);color:#fff;font-size:16px;cursor:pointer}
+.ia{position:absolute;left:6px;top:6px;background:var(--mint);color:#06281A;font:800 13px Manrope,sans-serif;border-radius:6px;padding:1px 6px}
+.bdg{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.74);color:#fff;font:800 13px Manrope,sans-serif;border-radius:6px;padding:0 6px;white-space:nowrap}
+.tile{width:160px;min-height:160px;border:1px dashed #3B4E43;border-radius:10px;background:transparent;color:var(--mut);display:grid;place-content:center;justify-items:center;gap:6px;padding:14px 10px;text-align:center;font:700 15px Manrope,sans-serif;cursor:pointer;position:relative}
+.tile:hover{border-color:var(--amb);color:var(--ink)}
+.tile .ic{width:26px;height:26px}
+.tile.ai{border-style:solid;border-color:rgba(255,194,75,.55);background:linear-gradient(160deg,rgba(255,194,75,.15),rgba(62,207,142,.05));color:var(--ink)}
+.tile.ai .ic{color:var(--amb)}
+.savebar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:flex-end}
+.scrim{position:fixed;inset:0;background:rgba(2,6,4,.62);z-index:40;display:none}
+.scrim.on{display:block}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(600px,100%);background:var(--card);border-left:1px solid var(--line);z-index:41;display:flex;flex-direction:column}
+.drawer[hidden]{display:none}
+.dh{display:flex;gap:12px;align-items:start;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+.db{flex:1;overflow-y:auto;padding:4px 20px 20px}
+.df{border-top:1px solid var(--line);padding:12px 20px;display:grid;gap:10px;background:#131D18}
+.sec{padding:16px 0;border-bottom:1px solid var(--line);display:grid;gap:10px}
+.sec:last-child{border-bottom:0}
+.sec-h{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;justify-content:space-between}
+.modo{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:16px 0 2px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg-b{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--mut);font:700 15px Manrope,sans-serif;cursor:pointer}
+.seg-b[aria-pressed=true]{background:rgba(255,194,75,.12);border-color:var(--amb);color:var(--ink)}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px}
+.pc{display:grid;gap:3px;align-content:start;text-align:left;padding:6px 6px 8px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.pc[aria-pressed=true]{border-color:var(--amb);box-shadow:0 0 0 1px var(--amb)}
+.pc:disabled{opacity:.5;cursor:not-allowed}
+.pth{position:relative;aspect-ratio:1;border-radius:7px;background:#22302A;display:grid;place-items:center;overflow:hidden}
+.pth svg{width:86%;height:86%}
+.pth.full svg{width:100%;height:100%}
+.nofoto{font-size:13px;color:var(--mut)}
+.num{position:absolute;top:6px;left:6px;background:var(--amb);color:#1D1606;font-size:13px;font-weight:800;border-radius:6px;padding:0 6px}
+.pn{font-size:14px;font-weight:700;line-height:1.25}
+.pp{font-size:13px;color:var(--mut)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;padding:8px 13px;border-radius:99px;border:1px solid var(--line);background:var(--bg);color:var(--mut);font:600 14px Manrope,sans-serif;cursor:pointer}
+.chip[aria-pressed=true]{color:var(--ink);border-color:var(--mint);background:rgba(62,207,142,.1)}
+.fmts,.vos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px}
+.fmt,.vo{display:grid;gap:4px;justify-items:start;align-content:start;text-align:left;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;cursor:pointer}
+.fmt[aria-pressed=true],.vo[aria-pressed=true]{border-color:var(--amb);box-shadow:0 0 0 1px var(--amb)}
+.vo:disabled{opacity:.55;cursor:not-allowed}
+.flds{display:grid;gap:12px}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:#FFC24B;flex:none}
+.refs,.strip{display:flex;flex-wrap:wrap;gap:8px;align-items:start}
+.rf,.th{position:relative;width:64px;aspect-ratio:9/16;border-radius:8px;overflow:hidden;border:2px solid transparent;padding:0;background:#000;cursor:pointer}
+.rf.sq,.th.sq{aspect-ratio:1}
+.rf[aria-pressed=true]{border-color:var(--mint)}
+.th[aria-pressed=true]{border-color:var(--amb)}
+.th .ok{position:absolute;right:3px;top:3px;width:22px;height:22px;border-radius:50%;background:var(--mint);color:#06281A;font:800 14px/22px Manrope,sans-serif;font-style:normal;text-align:center}
+.th .bdg{left:2px;bottom:2px;font-size:13px;padding:0 4px}
+.th.load{display:block;cursor:default;background:linear-gradient(110deg,#1B2822 30%,#2F4438 50%,#1B2822 70%);background-size:200% 100%;animation:sh 1.2s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.prev{display:flex;flex-wrap:wrap;gap:16px;align-items:start}
+.pv{width:220px;flex:none}
+.pa{flex:1 1 200px;display:grid;gap:10px;align-content:start}
+.ped summary{cursor:pointer;color:var(--mut);font-size:14px;padding:6px 0}
+.okline{color:var(--mint);font-weight:700}
+.warn,.info,.errbox{border-radius:10px;padding:12px 14px;border:1px solid}
+.warn{border-color:rgba(255,194,75,.45);background:rgba(255,194,75,.08)}
+.info{border-color:rgba(62,207,142,.4);background:rgba(62,207,142,.07)}
+.errbox{border-color:rgba(255,122,110,.5);background:rgba(255,122,110,.08);margin-top:14px}
+.block{display:grid;gap:12px;justify-items:start;padding:26px 0}
+.block .ic{width:36px;height:36px;color:var(--amb)}
+.franq{display:grid;gap:6px}
+.meter{height:8px;border-radius:99px;background:#26352D;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--mint)}
+.meter.full i{background:var(--red)}
+.df-b{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:flex-end}
+.why{font-size:14px;color:var(--mut);margin-right:auto}
+.drop{position:relative;display:grid;justify-items:center;gap:4px;padding:20px;border:1px dashed #3B4E43;border-radius:10px;text-align:center;cursor:pointer}
+.drop .ic{width:26px;height:26px;color:var(--amb)}
+.drop:focus-within,.drop:hover{border-color:var(--amb)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ups{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.ups li{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px}
+.ups li.bad{border-color:rgba(255,122,110,.5)}
+.uth{width:44px;height:44px;border-radius:6px;background:#22302A;overflow:hidden;flex:none}
+.uth img,.uth video{width:100%;height:100%;object-fit:cover;display:block}
+.ups li>span:nth-child(2){flex:1;display:grid;overflow-wrap:anywhere}
+.dlg-s{position:fixed;inset:0;background:rgba(2,6,4,.62);z-index:60;display:none;place-items:center;padding:16px}
+.dlg-s.on{display:grid}
+.dlg{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;max-width:440px;width:100%;display:grid;gap:12px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;align-items:center}
+.acts-l{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#0B130F;border:1px solid var(--mint);color:var(--ink);padding:12px 16px;border-radius:10px;z-index:70;width:max-content;max-width:min(92vw,520px);font-size:15px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.toast[hidden]{display:none}
+.panel{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:22px;display:grid;gap:16px}
+.igcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:16px;align-items:start}
+.igm{border:1px solid var(--amb);border-radius:12px;padding:16px;background:#101914;display:grid;gap:10px}
+.ul{margin:0;padding-left:20px;display:grid;gap:4px}
+dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:0;font-size:15px}
+dl.kv dt{color:var(--mut)}dl.kv dd{margin:0}
+@media(max-width:480px){dl.kv{grid-template-columns:minmax(0,1fr);gap:2px}dl.kv dd{margin-bottom:6px}}
+.cards3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-items:start}
+.decs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px}
+.dec{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:grid;gap:8px;align-content:start}
+.quote{background:#101914;border:1px solid var(--line);border-left:3px solid var(--amb);border-radius:8px;padding:14px 16px;white-space:pre-wrap;font-size:15px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-size:14px;font-weight:700}
+.tbl{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+@media(max-width:700px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:calc(8em + 12px);text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut);font-weight:700}.stack td:empty{display:none}}
+/* Tela do totem (prévia aproximada) */
+.tv{position:relative;aspect-ratio:9/16;width:100%;border-radius:16px;overflow:hidden;container-type:inline-size;background:#000;border:5px solid #050807;box-shadow:0 18px 40px rgba(0,0,0,.45)}
+.kb{position:absolute;inset:0}
+.mv{position:absolute;inset:0;overflow:hidden}
+.mv video{width:100%;height:100%;object-fit:cover;display:block}
+.kb .mv svg{animation:kb 14s ease-in-out infinite alternate;transform-origin:50% 45%}
+@keyframes kb{to{transform:scale(1.09) translateY(-2%)}}
+.mv.v svg{animation:mov 6s ease-in-out infinite alternate;transform-origin:50% 45%}
+@keyframes mov{to{transform:scale(1.16) translateY(-3%)}}
+.mv.g svg{animation:gz 3s ease-in-out infinite;transform-origin:50% 45%}
+@keyframes gz{50%{transform:scale(1.05)}}
+.vapor{position:absolute;left:30%;width:40%;top:14%;height:30%;animation:vap 3.2s ease-in infinite;opacity:0}
+.vapor path{fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;opacity:.7}
+@keyframes vap{0%{opacity:0;transform:translateY(25%)}40%{opacity:.75}100%{opacity:0;transform:translateY(-35%)}}
+.brilho{position:absolute;inset:0;background:linear-gradient(110deg,transparent 42%,rgba(255,255,255,.28) 50%,transparent 58%);background-size:260% 100%;animation:br 3s linear infinite}
+@keyframes br{from{background-position:130% 0}to{background-position:-130% 0}}
+.parada{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);background:rgba(0,0,0,.72);color:#fff;font:700 4.4cqw/1.3 Manrope,sans-serif;padding:2cqw 4cqw;border-radius:3cqw;text-align:center;width:max-content;max-width:80cqw}
+.sh{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(0,0,0,.62),transparent 20%,transparent 52%,rgba(0,0,0,.88) 84%)}
+.tv-vitrine .sh{background:linear-gradient(to bottom,rgba(0,0,0,.3),transparent 12%,transparent 58%,rgba(0,0,0,.72))}
+.logo{position:absolute;top:6cqw;left:50%;transform:translateX(-50%);font:700 4.6cqw Tektur,sans-serif;color:#fff;border:1px solid rgba(255,255,255,.55);border-radius:99px;padding:1.4cqw 4.5cqw;white-space:nowrap}
+.bars{position:absolute;top:4cqw;left:4cqw;right:4cqw;display:flex;gap:1.5cqw}
+.bars i{flex:1;height:1cqw;border-radius:2px;background:rgba(255,255,255,.42)}
+.bars i.on{background:#fff}
+.leg{position:absolute;left:7cqw;right:7cqw;bottom:22cqw;display:grid;gap:1.6cqw;color:#fff}
+.leg .k{font:800 4.4cqw Manrope,sans-serif;color:#FFC24B}
+.leg .t{font:700 9.5cqw/1.04 Tektur,sans-serif;text-wrap:balance;overflow-wrap:anywhere}
+.leg .s{font:600 4.8cqw/1.3 Manrope,sans-serif;opacity:.92;overflow-wrap:anywhere}
+.leg .preco{justify-self:start;background:#FFC24B;color:#1D1606;font-weight:800;padding:1cqw 3.4cqw;border-radius:2cqw;opacity:1}
+.cta{position:absolute;left:50%;bottom:7cqw;transform:translateX(-50%);font:800 4.2cqw Manrope,sans-serif;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.4);padding:2.2cqw 5cqw;border-radius:99px;white-space:nowrap;max-width:88cqw;overflow:hidden;text-overflow:ellipsis}
+.cta.dark{color:#1D1A14;background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.25)}
+.tv-estudio{background:#F4EFE6;color:#1D1A14}
+.es-k{position:absolute;top:11cqw;left:8cqw;right:8cqw;font:700 10cqw/1 Tektur,sans-serif;text-wrap:balance;overflow-wrap:anywhere}
+.disc{position:absolute;left:12cqw;right:12cqw;top:46cqw;aspect-ratio:1;border-radius:50%;background:#FFC24B}
+.cut{position:absolute;inset:-4%;mix-blend-mode:multiply;border-radius:12%;overflow:hidden}
+.es-x{position:absolute;left:8cqw;right:8cqw;top:128cqw;display:grid;gap:2cqw;font:600 5cqw/1.3 Manrope,sans-serif}
+.es-x b{font:800 7.5cqw Tektur,sans-serif;color:#B33A1E}
+.tv-neon{background:#07060A;color:#fff}
+.ring{position:absolute;left:11cqw;right:11cqw;top:26cqw;aspect-ratio:1;border-radius:50%;border:1.2cqw solid #FF3DAE;box-shadow:0 0 7cqw rgba(255,61,174,.8),inset 0 0 6cqw rgba(34,225,255,.45);overflow:hidden;background:#07060A}
+.cont{position:absolute;inset:9%}
+.ne-x{position:absolute;left:6cqw;right:6cqw;top:114cqw;display:grid;gap:2cqw;justify-items:center;text-align:center}
+.ne-x .nk{font:800 4.4cqw Manrope,sans-serif;color:#22E1FF}
+.ne-x b{font:700 9cqw/1.05 Tektur,sans-serif;text-shadow:0 0 3cqw #FF3DAE;overflow-wrap:anywhere}
+.ne-x span:last-child:not(.nk){font:600 5cqw Manrope,sans-serif;color:#FFD1EC}
+.tv-diner{background:#C8202F;color:#fff}
+.dn-main{position:absolute;left:13cqw;right:13cqw;top:18cqw;aspect-ratio:1;border-radius:50%;overflow:hidden;border:3cqw solid #F6E7CB;box-shadow:0 2cqw 0 rgba(0,0,0,.25)}
+.dn-mini{position:absolute;width:30cqw;aspect-ratio:1;border-radius:50%;overflow:hidden;border:2cqw solid #F6E7CB;top:106cqw}
+.dn-0{left:9cqw}.dn-1{right:9cqw}
+.selo{position:absolute;left:50%;top:88cqw;transform:translateX(-50%) rotate(-4deg);background:#FFC93C;color:#7A1018;font:800 6cqw/1.05 Tektur,sans-serif;padding:2.4cqw 5cqw;border-radius:3cqw;width:max-content;max-width:82cqw;text-align:center;box-shadow:0 1.5cqw 0 #7A1018;overflow-wrap:anywhere}
+.dn-s{position:absolute;left:4cqw;right:4cqw;top:142cqw;text-align:center;font:800 6.6cqw Tektur,sans-serif;color:#FFF3D6}
+@media(prefers-reduced-motion:reduce){.kb .mv svg,.mv.v svg,.mv.g svg,.vapor,.brilho,.th.load{animation:none}.vapor,.brilho{display:none}}
+.defs{position:absolute;width:0;height:0;overflow:hidden}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" focusable="false">
+ <defs>
+  <linearGradient id="gTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7BE6A"/><stop offset="1" stop-color="#C9772A"/></linearGradient>
+  <linearGradient id="gBot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E29A48"/><stop offset="1" stop-color="#A9581B"/></linearGradient>
+  <linearGradient id="gPat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6B3A1E"/><stop offset="1" stop-color="#3B1D0E"/></linearGradient>
+  <radialGradient id="gBrasa" cx=".5" cy=".7" r=".8"><stop offset="0" stop-color="#FF8A2A"/><stop offset=".34" stop-color="#7A2A0A"/><stop offset="1" stop-color="#0A0504"/></radialGradient>
+  <radialGradient id="gStudio" cx=".5" cy=".42" r=".75"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E9E3D8"/></radialGradient>
+  <radialGradient id="gPink"><stop offset="0" stop-color="#FF3DAE" stop-opacity=".55"/><stop offset="1" stop-color="#FF3DAE" stop-opacity="0"/></radialGradient>
+  <radialGradient id="gCyan"><stop offset="0" stop-color="#22E1FF" stop-opacity=".45"/><stop offset="1" stop-color="#22E1FF" stop-opacity="0"/></radialGradient>
+  <linearGradient id="gVit" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF5A3C"/><stop offset="1" stop-color="#FFB13B"/></linearGradient>
+  <linearGradient id="gSalao" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A3424"/><stop offset="1" stop-color="#20160F"/></linearGradient>
+  <symbol id="burger" viewBox="0 0 200 170">
+   <ellipse cx="100" cy="158" rx="88" ry="9" fill="#000" opacity=".35"/>
+   <rect x="24" y="122" width="152" height="30" rx="14" fill="url(#gBot)"/>
+   <rect x="16" y="98" width="168" height="30" rx="14" fill="url(#gPat)"/>
+   <path d="M30 104h140" stroke="#8A4F2B" stroke-width="3" opacity=".6"/>
+   <path d="M16 92h168l-4 12h-14l-6 13-7-13h-32l-8 15-8-15h-34l-7 11-6-11H20z" fill="#FFC93C"/>
+   <path d="M12 86q10-11 20 0t20 0t20 0t20 0t20 0t20 0t20 0t20 0t20 0v9H12z" fill="#63B84A"/>
+   <path d="M20 84C20 26 180 26 180 84z" fill="url(#gTop)"/>
+   <path d="M42 62C54 42 84 36 104 37" stroke="#fff" stroke-opacity=".35" stroke-width="5" fill="none" stroke-linecap="round"/>
+   <g fill="#FFF3D6"><ellipse cx="70" cy="52" rx="4" ry="2.2" transform="rotate(-20 70 52)"/><ellipse cx="96" cy="44" rx="4" ry="2.2"/><ellipse cx="124" cy="50" rx="4" ry="2.2" transform="rotate(18 124 50)"/><ellipse cx="146" cy="62" rx="4" ry="2.2" transform="rotate(28 146 62)"/><ellipse cx="108" cy="62" rx="4" ry="2.2" transform="rotate(8 108 62)"/><ellipse cx="80" cy="68" rx="4" ry="2.2" transform="rotate(-10 80 68)"/></g>
+  </symbol>
+  <symbol id="fries" viewBox="0 0 200 170">
+   <ellipse cx="100" cy="160" rx="70" ry="8" fill="#000" opacity=".35"/>
+   <g fill="#F7C548" stroke="#D99A1E" stroke-width="2"><rect x="58" y="22" width="14" height="90" rx="4" transform="rotate(-12 65 67)"/><rect x="78" y="12" width="14" height="96" rx="4" transform="rotate(-4 85 60)"/><rect x="98" y="8" width="14" height="100" rx="4" transform="rotate(3 105 58)"/><rect x="117" y="16" width="14" height="92" rx="4" transform="rotate(10 124 62)"/><rect x="134" y="30" width="13" height="80" rx="4" transform="rotate(18 140 70)"/></g>
+   <path d="M48 70h104l-14 86H62z" fill="#D8342B"/>
+   <path d="M53 94h94" stroke="#fff" stroke-width="8" opacity=".9"/>
+   <path d="M58 72l10 84" stroke="#fff" stroke-opacity=".2" stroke-width="6"/>
+  </symbol>
+  <symbol id="shake" viewBox="0 0 200 170">
+   <ellipse cx="100" cy="162" rx="50" ry="7" fill="#000" opacity=".35"/>
+   <path d="M114 6l-8 52" stroke="#E8434F" stroke-width="7" stroke-linecap="round"/>
+   <path d="M60 56q40-36 80 0z" fill="#FFF6E8"/>
+   <path d="M56 56h88l-12 102H68z" fill="#F3E3C7"/>
+   <path d="M58 70h84" stroke="#B9783A" stroke-width="7"/>
+   <path d="M66 62q8 22 4 40M100 62q6 26 2 46M130 62q-4 20-2 34" stroke="#B9783A" stroke-width="5" fill="none" stroke-linecap="round"/>
+   <path d="M66 74l8 80" stroke="#fff" stroke-opacity=".35" stroke-width="5"/>
+  </symbol>
+  <symbol id="can" viewBox="0 0 200 170">
+   <ellipse cx="100" cy="162" rx="40" ry="6" fill="#000" opacity=".35"/>
+   <rect x="68" y="20" width="64" height="140" rx="10" fill="#C8202F"/>
+   <rect x="68" y="66" width="64" height="40" fill="#fff" opacity=".9"/>
+   <rect x="75" y="24" width="8" height="132" rx="4" fill="#fff" opacity=".25"/>
+   <rect x="72" y="14" width="56" height="10" rx="4" fill="#BFC6C9"/>
+  </symbol>
+  <symbol id="brownie" viewBox="0 0 200 170">
+   <ellipse cx="100" cy="160" rx="80" ry="8" fill="#000" opacity=".35"/>
+   <path d="M30 150l20-60h110l10 60z" fill="#4A2616"/>
+   <path d="M50 90h110l10 60" fill="none" stroke="#2C140A" stroke-width="4"/>
+   <path d="M30 150h140" stroke="#2C140A" stroke-width="6"/>
+   <circle cx="112" cy="70" r="34" fill="#FFF4DC"/>
+   <path d="M80 80q10 14 22 4t26 6" stroke="#E9D6B0" stroke-width="4" fill="none"/>
+   <path d="M96 50q6-6 14-2" stroke="#fff" stroke-width="5" stroke-linecap="round" fill="none"/>
+  </symbol>
+ </defs>
+</svg>
+
+<header class="top">
+ <div class="wrap">
+  <div class="status"><span class="tag amb">Versão 2 · a aprovar · com vídeo</span><span class="sm muted">GoGeM · 10/12/2026 · loja de demonstração: produtos, preços e contagens são exemplos</span></div>
+  <h1>Criar imagem e vídeo do carrossel com IA, pelo DMS Graph</h1>
+  <p class="lead">Na tela de descanso do totem, o gerente cria a imagem ou o vídeo do carrossel sem sair do GoGeM. Ele escolhe uma foto do catálogo, o GoGeM sugere o pedido pelo tema em uso e mostra como fica no totem antes de usar. O vídeo tem três jeitos: pela IA a partir de uma foto, um movimento simples grátis (GIF) ou um vídeo da própria loja ajustado ao totem. A IA nunca escreve letras: o nome e o preço vão pela legenda que o tema já desenha.</p>
+  <nav class="tabs" aria-label="Partes do protótipo">
+   <a href="#carrossel">Na tela de descanso</a>
+   <a href="#estados">Estados da gaveta</a>
+   <a href="#integracao">Integrações › DMS Graph</a>
+   <a href="#pedido">Como o pedido é montado</a>
+   <a href="#video">O vídeo no totem</a>
+   <a href="#decisoes">Notas e decisões</a>
+  </nav>
+ </div>
+</header>
+
+<main>
+ <section class="view" id="v-carrossel">
+  <div class="wrap">
+   <div class="ctrl" role="group" aria-label="Controles do protótipo">
+    <span class="ctrl-t">Controles do protótipo — não fazem parte da tela</span>
+    <label>Tema em uso<select id="cTema"></select></label>
+    <label>Perfil<select id="cPerfil"><option value="presidente">Presidente</option><option value="gerente">Gerente</option></select></label>
+    <label>DMS Graph<select id="cGraph"><option value="ligado">Ligado</option><option value="nao">Não ligado</option><option value="semperm">Sem permissão</option><option value="semfranq">Sem franquia de imagem</option><option value="esgotada">Imagens do mês esgotadas</option></select></label>
+    <label>Vídeo pela IA<select id="cVid"><option value="ok">Franquia liberada</option><option value="sem">Sem franquia de vídeo</option><option value="esgotada">Segundos do mês esgotados</option></select></label>
+    <label>Ao criar<select id="cRes"><option value="ok">Dá certo</option><option value="recusa">Recusado pelo criador</option><option value="falha">Falha (sem resposta)</option></select></label>
+    <label>Totem da prévia<select id="cTotem"><option value="novo">Com o app novo</option><option value="velho">Antigo ou fraco</option></select></label>
+   </div>
+   <div class="app">
+    <nav class="side" aria-label="Menu do GoGeM (ilustrativo)">
+     <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 6-8 14L4 8z" fill="#FFC24B"/><path d="M4 8h16L12 22z" fill="#E6A92E"/><path d="M12 2l3 6H9z" fill="#FFE29A"/></svg>GoGeM</div>
+     <span class="nav"><i></i>Cardápios</span><span class="nav"><i></i>Catálogo</span><span class="nav"><i></i>Integrações</span><span class="nav"><i></i>Open Delivery</span><span class="nav"><i></i>Publicar</span><span class="nav"><i></i>Relatórios</span><span class="nav on" aria-current="page"><i></i>Configurações</span><span class="nav"><i></i>Auto atendimentos</span>
+    </nav>
+    <div class="pg">
+     <h2>Configurações · Aparência</h2>
+     <div class="card">
+      <h3>Tela de descanso</h3>
+      <div class="g2">
+       <label class="fld"><span class="lbl">Tipo</span><select id="tipoD"><option value="padrao">Padrão GoGeM</option><option value="carrossel" selected>Carrossel (mídia da loja)</option></select></label>
+       <label class="fld"><span class="lbl">Chamada</span><input class="in" id="cham" value="TOQUE PARA PEDIR"></label>
+       <label class="fld"><span class="lbl">Intervalo (s)</span><input class="in" value="6" inputmode="numeric"></label>
+      </div>
+      <div id="medit" class="stackv">
+       <div class="row-sb"><span class="lbl">Mídias do carrossel <span class="tag" id="mcount"></span></span></div>
+       <p class="sm muted" id="temaLinha"></p>
+       <div class="mgrid" id="mgrid"></div>
+       <p class="sm muted">O intervalo vale para as fotos. O vídeo toca até o fim e então passa para a próxima mídia.</p>
+      </div>
+     </div>
+     <div class="savebar"><span id="saveinfo" class="sm muted"></span><button class="btn pri" data-a="salvar">Salvar aparência</button></div>
+    </div>
+    <aside class="tot" aria-label="Prévia no totem">
+     <p class="sm muted" id="tvTit"></p>
+     <div class="tvw" id="tvbox"></div>
+     <div class="tvnav"><button class="btn ghost" data-a="tvPrev" aria-label="Mídia anterior">‹</button><span id="tvpos" class="sm muted"></span><button class="btn ghost" data-a="tvNext" aria-label="Próxima mídia">›</button></div>
+     <p class="sm muted">Prévia aproximada: o desenho exato é o do totem.</p>
+    </aside>
+   </div>
+  </div>
+ </section>
+
+ <section class="view" id="v-estados" hidden>
+  <div class="wrap stackv">
+   <h2>Estados da gaveta "Criar com IA"</h2>
+   <p class="lead2">Cada botão abre a gaveta já no estado, na primeira aba. Os controles do protótipo continuam valendo depois.</p>
+   <h3>Imagem</h3>
+   <div class="decs" id="lsEstados"></div>
+   <h3>Vídeo</h3>
+   <div class="decs" id="lsEstadosV"></div>
+  </div>
+ </section>
+
+ <section class="view" id="v-integracao" hidden>
+  <div class="wrap stackv">
+   <div class="ctrl" role="group" aria-label="Controles do protótipo">
+    <span class="ctrl-t">Controles do protótipo — não fazem parte da tela</span>
+    <label>Perfil<select id="cPerfil2"><option value="presidente">Presidente</option><option value="gerente">Gerente</option></select></label>
+    <div class="seg" id="igseg" role="group" aria-label="Situação do DMS Graph"></div>
+   </div>
+   <div class="panel">
+    <h2>Integrações</h2>
+    <div class="igcards">
+     <div id="igcard"></div>
+     <div class="card"><div class="row-sb"><h3>Regem</h3><span class="tag mint">Ligado</span></div><p class="sm muted">Já existe: o catálogo, as fotos e as pausas vêm do Regem. Fica aqui só para mostrar o lugar do cartão novo.</p></div>
+    </div>
+   </div>
+   <p class="sm muted">A volta do DMS Graph cai em <b>app.gogem.com.br/integracoes/graph/volta</b>, como a do Regem. Ligar é por empresa: vale para todas as lojas dela.</p>
+  </div>
+ </section>
+
+ <section class="view" id="v-pedido" hidden>
+  <div class="wrap stackv">
+   <h2>Como a sugestão do pedido é montada</h2>
+   <p class="lead2">Sem IA e sem custo: o GoGeM junta quatro partes, nesta ordem. A pessoa muda o texto à vontade. Se ela mudar a escolha depois de editar, a sugestão nova é oferecida, mas nunca apaga o que ela escreveu.</p>
+   <ol class="ul">
+    <li><b>O tema em uso</b> — o enquadramento, o fundo e onde o tema escreve (a faixa que precisa ficar limpa). No vídeo, o movimento que combina com o tema.</li>
+    <li><b>O produto</b> — o nome e a descrição do catálogo; com foto, "mantenha o produto exatamente como está nela".</li>
+    <li><b>A mídia de referência</b> (opcional, só na imagem) — uma do carrossel, para seguir a luz e as cores sem copiar o produto.</li>
+    <li><b>As regras fixas</b> — sem letras, números, preços nem logotipos; o assunto com margem para o corte; no vídeo, sem som, sem pessoas e com o fim parecido com o começo, para repetir sem salto.</li>
+   </ol>
+   <div class="tbl"><table class="stack"><caption class="sr">O que cada tema pede</caption><thead><tr><th>Tema</th><th>Como o totem usa a mídia</th><th>Formato</th><th>Frase do tema na imagem</th><th>Movimento no vídeo</th><th>Legenda que já vem</th></tr></thead><tbody id="tbTemas"></tbody></table></div>
+   <h3>Exemplo de imagem: Brasa 2.0, X-Bacon com a batata, seguindo uma mídia do carrossel</h3>
+   <p class="quote" id="exPedido"></p>
+   <h3>Exemplo de vídeo pela IA: Brasa 2.0, 6 segundos, a partir da foto do X-Bacon</h3>
+   <p class="quote" id="exPedidoV"></p>
+   <h3>O que vai ao DMS Graph — e o que não vai</h3>
+   <ul class="ul">
+    <li>Imagem: as fotos escolhidas (até 3, com até 5 MB cada e 12 MB somadas) e o texto do pedido (até 2.000 letras partindo de foto; até 4.000 sem foto).</li>
+    <li>Vídeo pela IA: uma imagem de partida e o texto do movimento. Vídeo da loja: o arquivo (até 12 MB e 3 minutos), só para cortar e ajustar.</li>
+    <li>Não vai: o nome da loja, o CNPJ, dados de cliente nem o preço — o preço só aparece na legenda do totem.</li>
+   </ul>
+  </div>
+ </section>
+
+ <section class="view" id="v-video" hidden>
+  <div class="wrap stackv">
+   <h2>O vídeo no carrossel: três jeitos, um só lugar</h2>
+   <p class="lead2">Na gaveta "Criar com IA", a pessoa escolhe "Imagem" ou "Vídeo". No vídeo, há três jeitos, e todos acabam no mesmo carrossel, com a mesma legenda.</p>
+   <div class="cards3">
+    <article class="card"><div class="row-sb"><h3>Animar com IA</h3><span class="tag amb">franquia de vídeo</span></div><p>Uma foto vira um vídeo de 4, 6 ou 8 segundos, com o movimento que o tema pede.</p><ul class="ul sm"><li>Parte de UMA imagem: foto do catálogo, imagem criada com IA ou mídia do carrossel.</li><li>DMS Graph com o Gemini Omni, em 720p.</li><li>Conta na franquia de vídeo, em segundos. Um teste real de 3 s levou 25 s para ficar pronto e custou US$ 0,21; a estimativa é de cerca de R$ 2,50 para 6 s.</li></ul></article>
+    <article class="card"><div class="row-sb"><h3>Movimento simples (GIF)</h3><span class="tag mint">grátis · já funciona nos totens</span></div><p>Uma aproximação lenta com um brilho passando, de 3 segundos, a partir de uma foto.</p><ul class="ul sm"><li>Sem IA e sem franquia: o DMS Graph já faz (GIF de até 1 MB).</li><li>O totem já mostra GIF: chega antes do app novo.</li><li>Bom nos temas de produto no centro (Estúdio, Neon, Diner), que hoje ficam parados.</li></ul></article>
+    <article class="card"><div class="row-sb"><h3>Vídeo da loja</h3><span class="tag mint">grátis · sem IA</span></div><p>Um vídeo gravado no celular, ajustado ao totem.</p><ul class="ul sm"><li>MP4, MOV ou WebM, até 12 MB e 3 minutos.</li><li>A pessoa escolhe o trecho (até 15 s); o DMS Graph deixa em 9:16, comprime e tira os dados do celular.</li><li>Sem IA e sem franquia.</li></ul></article>
+   </div>
+   <div class="card"><h3>Como o totem toca o vídeo</h3><ul class="ul"><li><b>Sem som</b>, do começo ao fim, e então passa para a próxima mídia. O intervalo do carrossel continua valendo para as fotos.</li><li><b>Baixa uma vez e guarda no totem</b>; não puxa da internet a cada volta.</li><li><b>Cada vídeo tem uma capa</b> (o primeiro quadro, tirado pelo DMS Graph). O totem com o app antigo mostra a capa como foto, porque hoje ele trata toda mídia como imagem. O totem fraco também mostra a capa, assim como o totem com "Animações: Desligado".</li><li><b>Precisa de um app novo do totem</b> (o player de vídeo), testado na Tinker Board S (2 GB, Android 11) antes de ir aos quatro totens. O GIF não precisa.</li></ul></div>
+  </div>
+ </section>
+
+ <section class="view" id="v-decisoes" hidden>
+  <div class="wrap stackv">
+   <h2>Notas e decisões</h2>
+   <p class="lead2">Dez decisões da imagem e oito do vídeo, com a recomendada primeiro. Basta responder "aprovado com as recomendadas" ou dizer o que muda.</p>
+   <h3>Imagem e o geral</h3>
+   <div class="decs">
+    <article class="dec"><h3>D1 · Vídeo no mesmo trabalho</h3><p><span class="tag mint">Recomendada</span> Imagem e vídeo no mesmo trabalho. Chegam primeiro a imagem e o GIF, que não precisam de app novo no totem; o vídeo pela IA e o vídeo da loja vêm com o app novo do totem.</p><p class="sm muted"><span class="tag">Outra</span> Tudo de uma vez — a imagem espera o app novo e o teste na Tinker Board.</p></article>
+    <article class="dec"><h3>D2 · A sugestão do pedido</h3><p><span class="tag mint">Recomendada</span> Montada por regras do GoGeM (tema, produto do catálogo, mídia de referência e regras fixas), sem IA e sem custo. A pessoa edita, e a sugestão nunca apaga o que ela escreveu.</p><p class="sm muted"><span class="tag">Outra</span> Escrita por uma IA — o GoGeM não tem chave de IA, e cada clique custaria.</p></article>
+    <article class="dec"><h3>D3 · De onde partir</h3><p><span class="tag mint">Recomendada</span> Fotos do catálogo como padrão (até 3; a 1ª é a editada), mais "Enviar fotos" e "Sem foto". O "Sem foto" vem com o aviso de que a IA desenha um produto que não é o seu.</p><p class="sm muted"><span class="tag">Outra</span> Só fotos do catálogo.</p></article>
+    <article class="dec"><h3>D4 · Letras na imagem</h3><p><span class="tag mint">Recomendada</span> A IA nunca escreve. Nome, frase e preço vão pela legenda que o tema desenha por cima, e mudar a legenda não gasta franquia.</p><p class="sm muted"><span class="tag">Outra</span> A IA escreve — erra letra e preço, e cada correção gasta uma imagem.</p></article>
+    <article class="dec"><h3>D5 · Tamanho da imagem</h3><p><span class="tag mint">Recomendada</span> Sempre 2K (cerca de R$ 0,30 por imagem).</p><p class="sm muted"><span class="tag">Outra</span> 1K (cerca de R$ 0,20) — o 1K vertical sai com menos de 600 pixels de largura e borra no totem.</p></article>
+    <article class="dec"><h3>D6 · Quem faz</h3><p><span class="tag mint">Recomendada</span> Criar e usar: gerente e presidente (quem já mexe na Aparência). Ligar, desligar e pedir permissão no DMS Graph: só o presidente.</p><p class="sm muted"><span class="tag">Outra</span> O gerente também liga.</p></article>
+    <article class="dec"><h3>D7 · Franquias</h3><p><span class="tag mint">Recomendada</span> As da empresa (pelo CNPJ) no DMS Graph, divididas com o Regem e o Liame: imagens contadas por unidade e vídeo pela IA em segundos. As duas nascem em zero até a DMS liberar. O botão aparece com a situação, mas nada roda sozinho.</p><p class="sm muted"><span class="tag">Outra</span> Franquias só do GoGeM — precisa de cobrança à parte.</p></article>
+    <article class="dec"><h3>D8 · Salvar</h3><p><span class="tag mint">Recomendada</span> "Usar no carrossel" põe a mídia no fim da lista como "Não salva", e os totens só recebem no "Salvar aparência", como hoje. O servidor copia a mídia para o armazenamento do GoGeM, e o totem nunca lê do DMS Graph.</p><p class="sm muted"><span class="tag">Outra</span> "Usar" já salva e manda aos totens.</p></article>
+    <article class="dec"><h3>D9 · O que não foi usado</h3><p><span class="tag mint">Recomendada</span> Fica 7 dias em "Criadas com IA", e fechar a gaveta não perde o que já foi pago. "Descartar" pede confirmação. Pede uma tabela, que também guarda quem pediu o quê.</p><p class="sm muted"><span class="tag">Outra</span> Só enquanto a gaveta está aberta — sem tabela, mas fechar perde o que foi pago.</p></article>
+    <article class="dec"><h3>D10 · Onde fica o botão</h3><p><span class="tag mint">Recomendada</span> No editor "Mídias do carrossel" (Configurações · Aparência › Tela de descanso), ao lado de "Adicionar".</p><p class="sm muted"><span class="tag">Outra</span> Também na foto do produto, em Catálogo — fica para depois.</p></article>
+   </div>
+   <h3>Vídeo</h3>
+   <div class="decs">
+    <article class="dec"><h3>V1 · Os três jeitos</h3><p><span class="tag mint">Recomendada</span> Animar com IA, movimento simples (GIF, grátis) e vídeo da loja, na mesma gaveta.</p><p class="sm muted"><span class="tag">Outra</span> Só o vídeo pela IA.</p></article>
+    <article class="dec"><h3>V2 · De onde parte o vídeo pela IA</h3><p><span class="tag mint">Recomendada</span> De UMA imagem: foto do catálogo, imagem criada com IA ou mídia do carrossel. Assim o produto do vídeo é o da loja.</p><p class="sm muted"><span class="tag">Outra</span> Só pela descrição — a IA desenha um produto que não é o seu.</p></article>
+    <article class="dec"><h3>V3 · Duração</h3><p><span class="tag mint">Recomendada</span> 4, 6 ou 8 segundos, com 6 já marcado, e o preço de cada um ao lado.</p><p class="sm muted"><span class="tag">Outra</span> Até 15 segundos — custa o dobro, e a pessoa espera mais no totem para ver o próximo produto.</p></article>
+    <article class="dec"><h3>V4 · Som</h3><p><span class="tag mint">Recomendada</span> Sem som: o pedido diz "sem som", e o totem toca mudo de qualquer jeito.</p><p class="sm muted"><span class="tag">Outra</span> Com som — o totem fica no salão o dia inteiro.</p></article>
+    <article class="dec"><h3>V5 · No carrossel</h3><p><span class="tag mint">Recomendada</span> O vídeo toca até o fim e passa para a próxima mídia; o intervalo vale para as fotos.</p><p class="sm muted"><span class="tag">Outra</span> Corta o vídeo no intervalo do carrossel.</p></article>
+    <article class="dec"><h3>V6 · Totem antigo ou fraco</h3><p><span class="tag mint">Recomendada</span> Cada vídeo leva uma capa, e o totem publica a capa no lugar da foto. O totem antigo mostra a capa como foto, e o totem fraco ou com "Animações: Desligado" também mostra a capa. Nenhum totem fica com o slide quebrado.</p><p class="sm muted"><span class="tag">Outra</span> Só o vídeo — os totens com o app de hoje mostram o slide quebrado até atualizar.</p></article>
+    <article class="dec"><h3>V7 · Vídeo da loja</h3><p><span class="tag mint">Recomendada</span> Entra só pela gaveta, que passa pelo ajuste do DMS Graph (9:16, até 15 s, comprimido, sem os dados do celular). O "Adicionar" continua só de fotos e GIF.</p><p class="sm muted"><span class="tag">Outra</span> MP4 direto pelo "Adicionar" — o vídeo cru do celular chega pesado e deitado ao totem.</p></article>
+    <article class="dec"><h3>V8 · Formato do vídeo</h3><p><span class="tag mint">Recomendada</span> Segue o tema, como a imagem: vertical nos temas de tela cheia, quadrado nos de produto no centro. O quadrado no vídeo pela IA é [a confirmar] no teste do DMS Graph; se o modelo não aceitar, sai vertical e o tema recorta o meio.</p><p class="sm muted"><span class="tag">Outra</span> Sempre vertical.</p></article>
+   </div>
+   <h3>As fases</h3>
+   <div class="tbl"><table class="stack"><caption class="sr">Fases do trabalho</caption><thead><tr><th>Fase</th><th>O que entrega</th><th>Onde</th><th>Banco</th><th>App do totem</th></tr></thead><tbody>
+    <tr><td><b>G0</b></td><td>O GoGeM no clique do DMS Graph (o endereço de volta e o cadastro do aplicativo). A ferramenta nova <code>criar_video</code> na porta: uma imagem e o movimento viram um MP4 de 4 a 8 s, com a franquia em segundos e o teste real pago. No DMS ID, o papel "GoGeM no Graph".</td><td>DMS Graph e DMS ID</td><td>no DMS Graph, se o teste pedir</td><td>não</td></tr>
+    <tr><td><b>G1</b></td><td>O cartão "DMS Graph" em Integrações: ligar pelo clique, a volta, a situação com as permissões e as duas franquias, desligar.</td><td>GoGeM: servidor e painel</td><td>1 migration: a ligação, com o token cifrado</td><td>não</td></tr>
+    <tr><td><b>G2</b></td><td>A gaveta com "Imagem" e o movimento simples (GIF): a sugestão, criar e editar pelo DMS Graph, a prévia no tema, "Usar no carrossel" e as criadas por 7 dias.</td><td>GoGeM: servidor e painel</td><td>1 migration: as criações (quem, o pedido, a mídia, quando)</td><td>não</td></tr>
+    <tr><td><b>G3</b></td><td>O "Vídeo" na gaveta: animar com IA e o vídeo da loja, o envio de MP4 com a capa, e o totem tocando vídeo (mudo, guardado no totem, a capa como reserva).</td><td>GoGeM: servidor, painel e totem</td><td>a mídia ganha a capa e o tipo</td><td>sim, testado na Tinker Board</td></tr>
+   </tbody></table></div>
+   <div class="cards3">
+    <article class="card"><h3>O que já existe</h3><ul class="ul sm"><li>No DMS Graph: criar e editar imagem; animar em GIF e ajustar vídeo, os dois sem IA; as permissões "Criar vídeos" e a franquia de vídeo em segundos (ainda sem a ferramenta); a franquia por CNPJ.</li><li>O vídeo pela IA (Gemini Omni, 720p, a partir de uma imagem) só na tela interna do DMS Graph.</li><li>O clique do DMS ID, que o GoGeM já usa com o Regem. O carrossel com imagem e GIF.</li></ul></article>
+    <article class="card"><h3>O que falta</h3><ul class="ul sm"><li>O <code>criar_video</code> na porta do DMS Graph e o GoGeM no clique (G0).</li><li>A ligação no GoGeM (G1) e a gaveta (G2 e G3).</li><li>O player de vídeo no totem e a capa como reserva (G3).</li></ul></article>
+    <article class="card"><h3>Custos</h3><ul class="ul sm"><li>Imagem 2K: cerca de R$ 0,30; conta 1 na franquia de imagens.</li><li>Vídeo pela IA: cerca de R$ 1,70 (4 s), R$ 2,50 (6 s) e R$ 3,40 (8 s), estimado pelo teste real de 3 s (US$ 0,21) — o teste do G0 confirma; conta os segundos na franquia de vídeo.</li><li>GIF e vídeo da loja: sem custo de IA.</li><li>Recusado pelo criador ou com falha: não conta.</li></ul></article>
+   </div>
+   <div class="card"><h3>Da sua parte</h3><ul class="ul"><li><b>Agora:</b> aprovar este protótipo e as decisões (ou dizer o que muda).</li><li><b>Teste pago do vídeo pela IA (G0):</b> até 5 vídeos curtos para acertar o pedido e conferir o formato quadrado — cerca de US$ 2 no total, na chave do Google do DMS Graph. Só com o seu "pode".</li><li><b>G0:</b> implantar o DMS Graph depois do merge e colar no serviço a linha inteira de <code>DMS_ID_APLICATIVOS</code> que eu mandar; deixar o DMS ID aberto no navegador para eu criar o papel; liberar no console do DMS Graph a franquia de vídeo da empresa, em segundos.</li><li><b>G1:</b> ligar o DMS Graph como presidente, em Integrações.</li><li><b>G2 e G3:</b> criar uma imagem e um vídeo de teste e conferir no totem; o app novo do totem eu instalo pelo ADB e você publica, como sempre.</li></ul></div>
+  </div>
+ </section>
+</main>
+
+<div class="scrim" id="scrim" data-a="fechar"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTit" hidden>
+ <div class="dh"><div><h2 id="dTit">Criar mídia com IA</h2><p class="sm muted" id="dSub"></p></div><button class="btn ghost" data-a="fechar" id="dX" aria-label="Fechar">✕</button></div>
+ <div class="db" id="dBody"></div>
+ <div class="df" id="dFoot"></div>
+</aside>
+<div class="dlg-s" id="dlgS"><div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlgT" aria-describedby="dlgX"><h3 id="dlgT"></h3><p id="dlgX" class="muted"></p><div class="acts"><button class="btn ghost" data-a="dlgNao" id="dlgNao">Voltar</button><button class="btn danger" data-a="dlgSim" id="dlgSim"></button></div></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+{
+const $=(s,r=document)=>r.querySelector(s);
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mil=n=>n.toLocaleString('pt-BR');
+const mb=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:1})+' MB';
+const mmss=s=>{s=Math.max(0,Math.round(s*10)/10);const m=Math.floor(s/60),r=s-m*60;return `${m}:${r<10?'0':''}${r.toLocaleString('pt-BR',{maximumFractionDigits:1})}`;};
+const SPK='<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 2.5l1.9 5.6 5.6 1.9-5.6 1.9L11 17.5l-1.9-5.6L3.5 10l5.6-1.9z" fill="currentColor"/><path d="M18.5 14l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" fill="currentColor"/></svg>';
+const ALERTA='<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="12" cy="17" r="1.4" fill="currentColor"/></svg>';
+const SUBIR='<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const MAIS='<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+const VAPOR='<svg class="vapor" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M35 95q-10-15 0-30t0-30t0-30"/><path d="M55 98q10-15 0-30t0-30t0-30"/><path d="M72 92q-8-14 0-28t0-28"/></svg>';
+
+const TEMAS={
+ brasa:{nome:'Brasa 2.0',fmt:'9:16',est:'brasa',uso:'foto em tela cheia, com movimento lento, degradê escuro, a logo em cima e a legenda embaixo',q:'Foto vertical de cardápio, em tela cheia.',f:'Fundo: tábua escura, brasas e chamas desfocadas e uma luz quente alaranjada por trás.',e:'Deixe a faixa de cima e o terço de baixo mais escuros e limpos: o totem põe a logo em cima e a legenda embaixo.',mov:'Brasas brilhando e fumaça subindo devagar por trás do produto.',dica:'o tema escreve o chapéu, o título e o subtítulo por cima, no terço de baixo.',leg:p=>({k:'Novidade',t:p.nome,s:p.curta})},
+ vitrine:{nome:'Vitrine',fmt:'9:16',est:'vit',uso:'stories em tela cheia, até 6 mídias; o subtítulo vira o preço',q:'Foto vertical em estilo stories, em close.',f:'Fundo de cor viva, desfocado.',e:'Deixe o terço de baixo limpo: o totem escreve ali o nome e o preço.',mov:'Uma faixa de luz passa devagar pelo produto; o fundo desfocado se move de leve.',dica:'no Vitrine, o subtítulo aparece como preço, em destaque.',leg:p=>({k:'Peça já',t:p.nome,s:p.preco})},
+ estudio:{nome:'Estúdio',fmt:'1:1',est:'studio',uso:'o produto recortado sobre um disco colorido, em fundo claro; o chapéu é o nome, em letras grandes',q:'Foto quadrada, com o produto inteiro, recortado.',f:'Fundo branco liso, sombra suave e luz de estúdio.',e:'Nada encostando nas bordas: o totem põe o produto sobre um disco colorido.',mov:'O produto gira bem devagar sobre o fundo branco, com a sombra acompanhando.',dica:'no Estúdio, o chapéu é o nome do produto, em letras grandes no alto.',leg:p=>({k:p.nome,t:p.curta,s:p.preco})},
+ neon:{nome:'Neon',fmt:'1:1',est:'neon',uso:'o produto inteiro no centro, com um anel de luz, em fundo escuro',q:'Foto quadrada.',f:'Fundo preto, com reflexos de neon rosa e ciano nas bordas do produto.',e:'Bastante espaço em volta: o totem desenha um anel de luz e mostra a foto inteira.',mov:'O neon rosa e ciano pulsa de leve nas bordas do produto.',dica:'o tema escreve a legenda abaixo do anel de luz.',leg:p=>({k:'Só hoje',t:p.nome,s:p.preco})},
+ diner:{nome:'Diner',fmt:'1:1',est:'diner',uso:'até 3 fotos redondas com moldura creme, em fundo vermelho; o título vai no selo',q:'Foto quadrada.',f:'Fundo creme, com detalhes vermelhos de lanchonete dos anos 50.',e:'O produto inteiro dentro de um círculo imaginário no centro: o totem recorta a foto em círculo.',mov:'Um vapor leve sobe do produto; o fundo creme fica parado.',dica:'no Diner, o título vai no selo amarelo.',leg:p=>({k:'Clássico',t:p.nome,s:p.preco})},
+ gogen:{nome:'GoGen',fmt:'9:16',est:'salao',uso:'foto em tela cheia',q:'Foto vertical em tela cheia.',f:'Luz natural e o salão de uma lanchonete desfocado ao fundo.',e:'Assunto no centro, com margem nas bordas para o corte da tela.',mov:'A luz natural muda de leve, e o salão ao fundo segue desfocado.',dica:'o tema escreve a legenda por cima, embaixo.',leg:p=>({k:'',t:p.nome,s:p.curta})},
+ brasa1:{nome:'Brasa (clássico)',fmt:'9:16',est:'brasa',uso:'foto em tela cheia',q:'Foto vertical em tela cheia.',f:'Fundo escuro, com luz quente.',e:'Assunto no centro, com margem nas bordas para o corte da tela.',mov:'Fumaça subindo devagar por trás do produto.',dica:'o tema escreve a legenda por cima, embaixo.',leg:p=>({k:'Na brasa',t:p.nome,s:p.curta})}
+};
+const PRODS=[
+ {id:'xbacon',art:'o',nome:'X-Bacon Duplo',desc:'pão brioche, dois blends de 150 g, cheddar e bacon',curta:'Dois blends, cheddar e bacon',preco:'R$ 38,90',kind:'burger',foto:true},
+ {id:'smash',art:'o',nome:'Smash Clássico',desc:'pão de batata, blend de 90 g, queijo prato e picles',curta:'Queijo prato e picles',preco:'R$ 29,90',kind:'burger',foto:true},
+ {id:'batata',art:'a',nome:'Batata rústica',desc:'batata com casca, alecrim e páprica',curta:'Com casca, alecrim e páprica',preco:'R$ 19,90',kind:'fries',foto:true},
+ {id:'shake',art:'o',nome:'Milk-shake de doce de leite',desc:'500 ml, calda de doce de leite e chantili',curta:'500 ml, com calda e chantili',preco:'R$ 22,00',kind:'shake',foto:true},
+ {id:'lata',art:'o',nome:'Refrigerante lata',desc:'lata de 350 ml',curta:'350 ml, gelado',preco:'R$ 7,00',kind:'can',foto:true},
+ {id:'brownie',art:'o',nome:'Brownie da casa',desc:'brownie de chocolate com uma bola de sorvete de creme',curta:'Com sorvete de creme',preco:'R$ 16,00',kind:'brownie',foto:false}
+];
+const CHIPS=['Mais fumaça e brasas','Queijo derretendo','Gotas de condensação','Close bem de perto','Mesa de madeira','Fundo mais escuro','Luz de fim de tarde'];
+const VCHIPS=['Câmera se aproximando','Fumaça subindo','Queijo escorrendo','Gotas escorrendo no copo','Giro lento','Brilho passando'];
+const DURS=[[4,'1,70'],[6,'2,50'],[8,'3,40']];
+const MID0=[
+ {id:'m1',tipo:'imagem',est:'brasa',fmt:'9:16',kinds:['burger'],k:'Novidade',t:'X-Bacon Duplo',s:'Dois blends, cheddar e bacon'},
+ {id:'m2',tipo:'imagem',est:'brasa',fmt:'9:16',kinds:['burger','fries'],k:'Combo da semana',t:'Smash + batata',s:'R$ 39,90'},
+ {id:'m3',tipo:'imagem',est:'vit',fmt:'9:16',kinds:['shake'],k:'Sobremesa',t:'Milk-shake de doce de leite',s:'500 ml, com calda e chantili'}
+];
+const S={tema:'brasa',perfil:'presidente',graph:'ligado',vid:'ok',res:'ok',totem:'novo',usadas:12,limite:30,vusados:18,vlimite:60,midias:[],salvo:'',salvou:false,criadas:[],g:null,tv:0,ig:'ligado',aberta:false,timer:0,chamada:'TOQUE PARA PEDIR',dlgFn:null};
+function resetMidias(){S.midias=MID0.map(m=>({...m,kinds:[...m.kinds]}));S.salvo=JSON.stringify(S.midias);S.salvou=false;}
+resetMidias();
+const P=id=>PRODS.find(p=>p.id===id);
+const lista=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' e '+a[a.length-1];
+const fotosDe=g=>(g.origem==='catalogo'?g.sel.length:g.origem==='upload'?g.ups.length:0)+(g.refOn&&g.origem!=='sem'?1:0);
+const limTexto=g=>g.modo==='video'?2000:g.origem==='sem'?4000:2000;
+const ehMov=m=>m.tipo==='video'||m.tipo==='gif';
+
+/* As sugestões (sem IA) */
+function montar(g,tk){
+ const T=TEMAS[tk],ps=g.sel.map(P).filter(Boolean),fr=[T.q];
+ if(g.origem==='upload')fr.push('No centro, o produto da foto enviada.');
+ else if(ps.length)fr.push(`No centro, ${ps[0].art} ${ps[0].nome} (${ps[0].desc}).`);
+ else fr.push('Sem produto em destaque: só o ambiente, para servir de fundo.');
+ fr.push(T.f);
+ if(g.origem==='catalogo'&&ps.length){
+  fr.push('Use a foto 1 como base e mantenha o produto exatamente como está nela: formato, ingredientes e cores. Mude só o fundo, a luz e o enquadramento.');
+  if(ps.length>1)fr.push(`Ponha também na cena, menores e ao lado, ${lista(ps.slice(1).map((p,i)=>`${p.art} ${p.nome} (foto ${i+2})`))}.`);
+ }
+ if(g.origem==='upload'&&g.ups.length){
+  fr.push('Use a foto 1 como base e mantenha o produto exatamente como está nela; mude só o fundo, a luz e o enquadramento.');
+  if(g.ups.length>1)fr.push('As outras fotos enviadas entram na cena como apoio.');
+ }
+ if(g.origem==='sem'&&ps.length)fr.push('Não há foto deste produto: desenhe pelo nome e pela descrição.');
+ if(g.refOn&&g.origem!=='sem'&&g.ref)fr.push('A última foto é uma mídia que já está no carrossel: siga a luz, as cores e o clima dela, sem copiar o produto dela.');
+ if(g.chips.length)fr.push('Detalhes: '+g.chips.map(c=>c.toLowerCase()).join('; ')+'.');
+ fr.push(T.e,'Não escreva letras, números, preços nem logotipos na imagem.');
+ return fr.join(' ');
+}
+function baseDe(g){
+ const [t,id]=(g.vbase||'').split(':');
+ if(t==='p'){const p=P(id);return p?{t,p,kinds:[p.kind],est:null,fmt:null}:null;}
+ if(t==='c'){const r=S.criadas.find(x=>x.id===id);return r?{t,kinds:r.kinds,est:r.est,fmt:r.fmt}:null;}
+ if(t==='m'){const m=S.midias.find(x=>x.id===id);return m?{t,kinds:m.kinds,est:m.est,fmt:m.fmt}:null;}
+ return null;
+}
+function montarV(g,tk){
+ const T=TEMAS[tk],b=baseDe(g),fr=[`Vídeo ${g.formato==='1:1'?'quadrado':'vertical'} de ${g.dur} segundos, a partir da imagem enviada: a câmera se aproxima devagar do produto.`];
+ if(b&&b.p)fr.push(`O produto é ${b.p.art} ${b.p.nome} (${b.p.desc}).`);else fr.push('O produto é o da imagem.');
+ fr.push(T.mov);
+ if(g.vchips.length)fr.push('Detalhes: '+g.vchips.map(c=>c.toLowerCase()).join('; ')+'.');
+ fr.push('O produto não muda de forma, de cor nem de tamanho, e nada aparece nem some. Sem pessoas, sem letras e sem logotipos. Sem som. Termine parecido com o começo, para o vídeo repetir sem salto.');
+ return fr.join(' ');
+}
+function novoG(){return{modo:'imagem',origem:'catalogo',sel:['xbacon'],ups:[],busca:'',refOn:false,ref:'m1',chips:[],texto:'',editado:false,sugMudou:false,formato:'9:16',fmtMexido:false,k:'',t:'',s:'',legMexida:false,fase:'montar',erro:null,atual:null,chave:'',repetir:false,vtipo:'ia',vbase:'p:xbacon',vaba:'p',vchips:[],vtexto:'',veditado:false,vsugMudou:false,dur:6,vup:null,vini:0,vfim:6,vfit:'preencher'};}
+function recalc(mudou){
+ const g=S.g,T=TEMAS[S.tema],nova=montar(g,S.tema);
+ if(!g.editado){g.texto=nova;g.sugMudou=false;}else if(mudou&&nova!==g.texto)g.sugMudou=true;
+ if(!g.fmtMexido)g.formato=T.fmt;
+ const nv=montarV(g,S.tema);
+ if(!g.veditado){g.vtexto=nv;g.vsugMudou=false;}else if(mudou&&nv!==g.vtexto)g.vsugMudou=true;
+ if(!g.legMexida){
+  let p=null;
+  if(g.modo==='video'){const b=baseDe(g);p=b&&b.p?b.p:(g.vbase.startsWith('m:')?null:P('xbacon'));if(g.vbase.startsWith('m:')){const m=S.midias.find(x=>'m:'+x.id===g.vbase);if(m){g.k=m.k;g.t=m.t;g.s=m.s;return;}}}
+  else p=g.origem!=='upload'?P(g.sel[0]):null;
+  const l=p?T.leg(p):{k:'',t:'',s:''};g.k=l.k.slice(0,40);g.t=l.t.slice(0,60);g.s=l.s.slice(0,80);
+ }
+}
+
+/* O desenho das mídias */
+const EMB=[[.12,.2,2.4],[.3,.12,1.6],[.8,.18,2.2],[.66,.3,1.4],[.2,.42,1.8],[.9,.4,2.6],[.45,.24,1.5],[.55,.08,2],[.08,.52,1.6],[.74,.5,1.8],[.36,.34,1.2],[.6,.44,2.1]];
+function fundo(est,w,h){
+ if(est==='brasa')return `<rect width="${w}" height="${h}" fill="url(#gBrasa)"/>${EMB.map(([x,y,r])=>`<circle cx="${x*w}" cy="${y*h}" r="${r*w/180}" fill="#FFB347" opacity=".8"/>`).join('')}<rect y="${h*.6}" width="${w}" height="${h*.4}" fill="#1C100A"/><rect y="${h*.6}" width="${w}" height="${h*.008}" fill="#6A4129"/>`;
+ if(est==='studio')return `<rect width="${w}" height="${h}" fill="url(#gStudio)"/>`;
+ if(est==='neon')return `<rect width="${w}" height="${h}" fill="#07060A"/><circle cx="${w*.18}" cy="${h*.28}" r="${w*.5}" fill="url(#gPink)"/><circle cx="${w*.86}" cy="${h*.78}" r="${w*.5}" fill="url(#gCyan)"/>`;
+ if(est==='diner')return `<rect width="${w}" height="${h}" fill="#F6E7CB"/><rect y="${h*.8}" width="${w}" height="${h*.2}" fill="#C8202F"/><rect y="${h*.8}" width="${w}" height="${h*.02}" fill="#FFF7E6"/>`;
+ if(est==='vit')return `<rect width="${w}" height="${h}" fill="url(#gVit)"/><circle cx="${w*.82}" cy="${h*.14}" r="${w*.32}" fill="#fff" opacity=".13"/><circle cx="${w*.1}" cy="${h*.7}" r="${w*.22}" fill="#fff" opacity=".08"/>`;
+ return `<rect width="${w}" height="${h}" fill="url(#gSalao)"/>${[[.2,.15,.12],[.7,.1,.09],[.86,.3,.14],[.42,.26,.07]].map(([x,y,r])=>`<circle cx="${x*w}" cy="${y*h}" r="${r*w}" fill="#FFD9A0" opacity=".15"/>`).join('')}<rect y="${h*.6}" width="${w}" height="${h*.4}" fill="#5A3B24"/>`;
+}
+function cena(est,fmt,kinds,fit){
+ const q=fmt==='1:1',w=q?400:360,h=q?400:640;
+ let out='';
+ if(kinds.length){
+  const pw=w*(q?.7:.8),ph=pw*.85,px=(w-pw)/2,py=q?h*.2:h*.27;
+  kinds.slice(1,3).forEach((k,i)=>{const sw=pw*.5,sh=sw*.85;out+=`<use href="#${k}" x="${i?w-sw-w*.03:w*.03}" y="${py+ph-sh*.8}" width="${sw}" height="${sh}"/>`;});
+  out+=`<use href="#${kinds[0]}" x="${px}" y="${py}" width="${pw}" height="${ph}"/>`;
+ }
+ return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid ${fit||'slice'}" aria-hidden="true" focusable="false">${fundo(est,w,h)}${out}</svg>`;
+}
+function bdg(m){return m.tipo==='video'?`<span class="bdg">▶ ${m.seg} s</span>`:m.tipo==='gif'?'<span class="bdg">GIF</span>':'';}
+function midia(m,fit){
+ const parada=m.tipo==='video'&&S.totem==='velho';
+ if(m.src&&!parada)return `<div class="mv v"><video src="${esc(m.src)}#t=${m.ini||0}" muted loop autoplay playsinline></video></div>`;
+ const cls=parada?'':m.tipo==='video'?' v':m.tipo==='gif'?' g':'';
+ return `<div class="mv${cls}">${cena(m.est,m.fmt,m.kinds,fit)}${!parada&&m.tipo==='video'&&m.kinds.length?VAPOR:''}${!parada&&m.tipo==='gif'?'<span class="brilho"></span>':''}${parada?'<span class="parada">Capa do vídeo: este totem mostra a foto parada</span>':''}</div>`;
+}
+const CHEIA={brasa:1,brasa1:1,vitrine:1,gogen:1};
+function tela(tk,m){
+ const k=esc(m.k),t=esc(m.t),s=esc(m.s),cta=esc(S.chamada||'TOQUE PARA PEDIR');
+ if(CHEIA[tk])return `<div class="tv tv-${tk}"><div class="${ehMov(m)?'':'kb'}" style="position:absolute;inset:0">${midia(m)}</div><div class="sh"></div>${tk==='vitrine'?'<div class="bars"><i class="on"></i><i></i><i></i></div>':'<div class="logo">sua logo</div>'}<div class="leg">${k?`<span class="k">${k}</span>`:''}${t?`<b class="t">${t}</b>`:''}${s?`<span class="s${tk==='vitrine'?' preco':''}">${s}</span>`:''}</div><div class="cta">${cta}</div></div>`;
+ if(tk==='estudio')return `<div class="tv tv-estudio"><div class="es-k">${k}</div><div class="disc"><div class="cut">${midia(m)}</div></div><div class="es-x">${t?`<span>${t}</span>`:''}${s?`<b>${s}</b>`:''}</div><div class="cta dark">${cta}</div></div>`;
+ if(tk==='neon')return `<div class="tv tv-neon"><div class="ring"><div class="cont">${midia(m,'meet')}</div></div><div class="ne-x">${k?`<span class="nk">${k}</span>`:''}${t?`<b>${t}</b>`:''}${s?`<span>${s}</span>`:''}</div><div class="cta">${cta}</div></div>`;
+ const outras=S.midias.filter(x=>x.id!==m.id).slice(0,2);
+ return `<div class="tv tv-diner"><div class="dn-main">${midia(m)}</div>${outras.map((o,i)=>`<div class="dn-mini dn-${i}">${cena(o.est,o.fmt,o.kinds)}</div>`).join('')}${t||k?`<div class="selo">${t||k}</div>`:''}${s?`<div class="dn-s">${s}</div>`:''}<div class="cta">${cta}</div></div>`;
+}
+
+/* Lista do carrossel e prévia do totem */
+function tileIA(){
+ const esg=S.graph==='ligado'&&S.usadas>=S.limite,pend=S.criadas.filter(r=>!r.usada).length;
+ const st=S.g&&S.g.fase==='criando'?(S.g.modo==='video'?'Criando um vídeo…':'Criando uma imagem…'):S.graph!=='ligado'?{nao:'Ligue o DMS Graph para usar',semperm:'Falta permissão no DMS Graph',semfranq:'Sem franquia de imagens'}[S.graph]:esg?'As imagens do mês acabaram':'Imagem ou vídeo';
+ return `<button type="button" class="tile ai" id="tileIA" data-a="abrir">${SPK}<b>Criar com IA</b><span class="sm muted">${st}</span>${pend?`<span class="tag amb">${pend} para usar</span>`:'<span class="tag mint">novo</span>'}</button>`;
+}
+function rSave(){
+ const d=JSON.stringify(S.midias)!==S.salvo,el=$('#saveinfo');
+ el.textContent=d?'Alterações não salvas: os totens ainda mostram o carrossel anterior.':S.salvou?'Aparência salva.':'';
+ el.className='sm '+(d?'amb':S.salvou?'okc':'muted');
+}
+function rLista(){
+ const T=TEMAS[S.tema],salvos=new Set(JSON.parse(S.salvo).map(m=>m.id));
+ $('#temaLinha').innerHTML=`Tema em uso: <b>${esc(T.nome)}</b> — ${esc(T.uso)}.`;
+ $('#mcount').textContent=S.midias.length;
+ $('#mgrid').innerHTML=S.midias.map((m,i)=>`<div class="mc"><div class="mth${m.fmt==='1:1'?' sq':''}">${cena(m.est,m.fmt,m.kinds)}<button type="button" class="mx" data-a="tira" data-i="${i}" aria-label="Tirar a mídia ${i+1}">✕</button>${m.ia?'<span class="ia">IA</span>':''}${bdg(m)}</div>${salvos.has(m.id)?'':'<span class="tag amb">Não salva</span>'}<input class="in" aria-label="Chapéu do slide ${i+1}" data-f="k" data-i="${i}" maxlength="40" value="${esc(m.k)}" placeholder="Chapéu (ex.: Na brasa)"><input class="in" aria-label="Título do slide ${i+1}" data-f="t" data-i="${i}" maxlength="60" value="${esc(m.t)}" placeholder="Título"><input class="in" aria-label="Subtítulo do slide ${i+1}" data-f="s" data-i="${i}" maxlength="80" value="${esc(m.s)}" placeholder="Subtítulo"></div>`).join('')+`<button type="button" class="tile" data-a="add">${MAIS}<span>Adicionar</span></button>`+tileIA();
+ rSave();rTotem();
+}
+function rTotem(){
+ const n=S.midias.length;
+ $('#tvTit').textContent=`Prévia no totem · ${TEMAS[S.tema].nome}${S.totem==='velho'?' · app antigo ou fraco':''}`;
+ if(!n){$('#tvbox').innerHTML='<p class="sm muted">Sem mídias: o carrossel cai no padrão GoGeM.</p>';$('#tvpos').textContent='';return;}
+ S.tv=Math.max(0,Math.min(S.tv,n-1));
+ $('#tvbox').innerHTML=tela(S.tema,S.midias[S.tv]);
+ const m=S.midias[S.tv];
+ $('#tvpos').textContent=`${S.tv+1} de ${n}${m.tipo==='video'?` · vídeo de ${m.seg} s`:m.tipo==='gif'?' · GIF':''}`;
+}
+
+/* A gaveta */
+function bloqueio(tipo){
+ const pres=S.perfil==='presidente';
+ const ir=txt=>pres?`<a class="btn pri" href="#integracao" data-a="irIg">${txt}</a>`:'<p class="sm muted">Só o presidente faz isso, em Integrações › DMS Graph.</p>';
+ const M={
+  nao:['O DMS Graph ainda não está ligado ao GoGeM','Para criar imagens e vídeos com IA, o presidente liga o GoGeM ao DMS Graph da empresa. Enquanto não estiver ligado, nada é criado nem cobrado.',ir('Ligar em Integrações')],
+  semperm:['Falta a permissão de editar fotos','O GoGeM está ligado ao DMS Graph sem a permissão de editar fotos, que ele usa para partir das fotos do catálogo.',ir('Pedir a permissão em Integrações')],
+  semfranq:['A empresa ainda não tem franquia de imagens','O DMS Graph está ligado, mas a franquia de imagens da empresa não foi liberada. Quem libera é a DMS: fale com o suporte. O vídeo da loja e o GIF continuam, na aba "Vídeo".',''],
+  esgotada:[`As ${S.limite} imagens deste mês já foram criadas`,'A franquia renova no dia 1º do mês que vem. O que já está no carrossel continua nos totens; as criadas e não usadas continuam abaixo; o vídeo da loja e o GIF continuam, na aba "Vídeo".','']
+ }[tipo];
+ return `<div class="block">${ALERTA}<h3>${M[0]}</h3><p class="muted">${M[1]}</p>${M[2]}</div>`;
+}
+function erroBox(){
+ const g=S.g;if(!g.erro)return '';
+ if(g.erro==='recusa')return '<div class="errbox" role="alert"><b>O criador recusou este pedido.</b> Nada foi descontado da franquia. Mude o pedido abaixo e tente de novo.</div>';
+ return '<div class="errbox" role="alert"><b>Não deu para falar com o DMS Graph agora.</b> Nada foi descontado da franquia. <button class="lnk" data-a="denovo" id="bDenovo">Tentar de novo</button> <span class="sm muted">— com o mesmo pedido: se ficou pronto do outro lado, aparece aqui sem contar duas vezes.</span></div>';
+}
+function atualDe(){const g=S.g;return S.criadas.find(r=>r.id===g.atual)||S.criadas[0]||null;}
+function blocoCriadas(){
+ const g=S.g,rs=S.criadas,criando=g.fase==='criando',at=atualDe(),T=TEMAS[S.tema];
+ if(!rs.length&&!criando)return '';
+ const cheio=S.tema==='vitrine'&&S.midias.length>=6;
+ let pv='';
+ if(at){
+  const m={...at,k:g.k,t:g.t,s:g.s,id:'prev'};
+  const desc=at.tipo==='video'?`Vídeo de ${at.seg} s${at.origemV==='seu'?', da loja':', pela IA'}`:at.tipo==='gif'?'Movimento simples (GIF, 3 s)':'Imagem';
+  pv=`<div class="prev"><div class="pv" id="pv">${tela(S.tema,m)}</div><div class="pa"><p class="sm"><b>${desc}</b></p><p class="sm muted">Assim fica no totem, no tema ${esc(T.nome)}, com a legenda abaixo.</p>${at.fmt!==T.fmt?`<p class="sm warn">Criad${at.tipo==='imagem'?'a':'o'} ${at.fmt==='1:1'?'quadrad':'vertical'}${at.fmt==='1:1'?(at.tipo==='imagem'?'a':'o'):''}: no ${esc(T.nome)} aparece cortad${at.tipo==='imagem'?'a':'o'}.</p>`:''}${at.tipo==='video'?'<p class="sm muted">No totem com o app antigo, ou fraco, aparece a capa (o primeiro quadro).</p>':''}${at.usada?'<p class="okline">Já está no carrossel.</p>':cheio?'<p class="sm warn">O Vitrine mostra até 6 mídias. Tire uma do carrossel para usar esta.</p>':'<button class="btn pri" data-a="usar" id="bUsar">Usar no carrossel</button>'}${at.usada?'':'<button class="btn danger" data-a="descartar" id="bDesc">Descartar</button>'}<details class="ped"><summary>Pedido enviado</summary><p class="sm">${esc(at.pedido)}</p></details></div></div>`;
+ }
+ const msgC=g.modo==='video'&&g.vtipo==='ia'?'O DMS Graph está criando o vídeo. No teste, um vídeo de 3 s ficou pronto em 25 s. Pode fechar a gaveta: ele aparece aqui quando ficar pronto.':g.modo==='video'&&g.vtipo==='seu'?'O DMS Graph está ajustando o vídeo. Pode fechar a gaveta: ele aparece aqui quando ficar pronto.':'O DMS Graph está criando. Pode levar alguns segundos — se fechar a gaveta, aparece aqui quando ficar pronto.';
+ return `<section class="sec" aria-labelledby="hCri"><div class="sec-h"><h3 id="hCri">Criadas com IA</h3><span class="sm muted">as não usadas ficam aqui por 7 dias</span></div>${criando?`<p class="sm" role="status">${msgC}</p>`:''}<div class="strip">${criando?`<span class="th load${g.formato==='1:1'?' sq':''}" aria-hidden="true"></span>`:''}${rs.map(r=>`<button class="th${r.fmt==='1:1'?' sq':''}" id="th-${r.id}" data-a="ver" data-id="${r.id}" aria-pressed="${at&&r.id===at.id}" aria-label="${r.tipo==='video'?'Vídeo':r.tipo==='gif'?'GIF':'Imagem'} criado às ${r.hora}${r.usada?', já no carrossel':''}">${cena(r.est,r.fmt,r.kinds)}${bdg(r)}${r.usada?'<i class="ok" aria-hidden="true">✓</i>':''}</button>`).join('')}</div>${pv}</section>`;
+}
+function modoSec(){
+ const g=S.g;
+ return `<div class="modo" role="group" aria-label="O que criar"><button class="seg-b" id="md-i" data-a="modo" data-v="imagem" aria-pressed="${g.modo==='imagem'}">Imagem</button><button class="seg-b" id="md-v" data-a="modo" data-v="video" aria-pressed="${g.modo==='video'}">Vídeo</button></div>`;
+}
+function pgrid(){
+ const g=S.g,q=g.busca.trim().toLowerCase(),ls=PRODS.filter(p=>!q||p.nome.toLowerCase().includes(q));
+ if(!ls.length)return '<p class="muted sm">Nenhum produto com esse nome no catálogo.</p>';
+ return ls.map(p=>{const i=g.sel.indexOf(p.id),dis=g.origem==='catalogo'&&!p.foto;
+  return `<button class="pc" id="p-${p.id}" data-a="prod" data-id="${p.id}" aria-pressed="${i>=0}"${dis?' disabled':''}><span class="pth">${p.foto?`<svg viewBox="0 0 200 170" aria-hidden="true"><use href="#${p.kind}"/></svg>`:'<span class="nofoto">sem foto</span>'}${i>=0&&g.origem==='catalogo'?`<b class="num">${i===0?'1 · base':i+1}</b>`:''}</span><span class="pn">${esc(p.nome)}</span><span class="pp">${esc(p.preco)}</span></button>`;}).join('');
+}
+function sec1(){
+ const g=S.g;
+ const segs=[['catalogo','Fotos do catálogo'],['upload','Enviar fotos'],['sem','Sem foto']].map(([v,l])=>`<button class="seg-b" id="o-${v}" data-a="origem" data-v="${v}" aria-pressed="${g.origem===v}">${l}</button>`).join('');
+ let c='';
+ if(g.origem==='upload'){
+  const livres=3-(g.refOn?1:0);
+  c=`<label class="drop" for="arq">${SUBIR}<b>Escolher fotos</b><span class="sm muted">JPG, PNG ou WEBP · até 5 MB cada e 12 MB somadas · até ${livres} foto${livres>1?'s':''}</span><input id="arq" class="sr" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>${g.ups.length?`<ul class="ups">${g.ups.map((u,i)=>`<li class="${u.erro?'bad':''}"><span class="uth">${u.url?`<img src="${u.url}" alt="">`:''}</span><span><b class="sm">${esc(u.nome)}</b><span class="sm ${u.erro?'err':'muted'}">${u.erro?esc(u.erro):mb(u.mb)+(i===0?' · base':'')}</span></span><button class="btn ghost" id="up-${i}" data-a="tiraUp" data-i="${i}">Tirar</button></li>`).join('')}</ul>`:''}<p class="sm muted">As fotos enviadas servem só para esta criação: não entram no catálogo.</p>`;
+ }else{
+  if(g.origem==='sem')c+='<div class="warn">Sem foto, a IA <b>desenha</b> o produto: ele pode sair diferente do que você vende. Use para fundos, clima e produtos que ainda não têm foto.</div>';
+  c+=`<label class="lbl" for="busca">Buscar no catálogo</label><input id="busca" class="in" type="search" value="${esc(g.busca)}" placeholder="Nome do produto" autocomplete="off"><p class="sm muted">${g.origem==='catalogo'?'Até 3 fotos. A foto 1 é a que a IA edita; as outras entram na cena, menores.':'Escolha um produto para a IA desenhar pelo nome e pela descrição — ou nenhum, para um fundo sem produto.'}</p><div class="pgrid" id="pgrid">${pgrid()}</div>`;
+ }
+ return `<section class="sec" aria-labelledby="h1s"><div class="sec-h"><h3 id="h1s">1 · De onde partir</h3></div><div class="seg" role="group" aria-label="De onde partir">${segs}</div>${c}</section>`;
+}
+function sec2(){
+ const g=S.g;let c;
+ if(g.origem==='sem')c='<p class="sm muted">Sem foto, a IA cria do zero. Para seguir o estilo de uma mídia do carrossel, parta de uma foto.</p>';
+ else{
+  const semVaga=!g.refOn&&fotosDe(g)>=3;
+  c=`<label class="chk"><input type="checkbox" id="refOn"${g.refOn?' checked':''}${semVaga?' disabled':''}> Usar uma mídia do carrossel como referência de luz e cores</label>${semVaga?'<p class="sm muted">Já são 3 fotos: tire uma para usar a referência.</p>':''}${g.refOn?`<div class="refs" role="group" aria-label="Mídia de referência">${S.midias.map((m,i)=>`<button class="rf${m.fmt==='1:1'?' sq':''}" id="rf-${m.id}" data-a="ref" data-id="${m.id}" aria-pressed="${g.ref===m.id}" aria-label="Mídia ${i+1}: ${esc(m.t||'sem título')}">${cena(m.est,m.fmt,m.kinds)}</button>`).join('')}</div><p class="sm muted">Ela entra como a última foto do pedido: a IA segue a luz e as cores, sem copiar o produto.</p>`:''}`;
+ }
+ return `<section class="sec" aria-labelledby="h2s"><div class="sec-h"><h3 id="h2s">2 · Seguir o estilo do carrossel</h3><span class="tag">opcional</span></div>${c}</section>`;
+}
+function sugLink(){const g=S.g;const v=g.modo==='video';return (v?g.veditado&&!g.vsugMudou:g.editado&&!g.sugMudou)?'<button class="lnk" data-a="usarSug" id="bSug2">Voltar à sugestão</button>':'';}
+function secPedido(n,titulo){
+ const g=S.g,T=TEMAS[S.tema],lim=limTexto(g),v=g.modo==='video',txt=v?g.vtexto:g.texto,ch=v?VCHIPS:CHIPS,sel=v?g.vchips:g.chips,mud=v?g.vsugMudou:g.sugMudou;
+ const de=v?'a imagem de partida':g.origem==='upload'?'as fotos enviadas':g.sel.length?'o produto do catálogo':'o ambiente';
+ return `<section class="sec" aria-labelledby="h3s"><div class="sec-h"><h3 id="h3s">${n} · ${titulo}</h3></div><p class="sm muted">Sugestão montada pelo GoGeM com o tema ${esc(T.nome)}, ${de} e as regras fixas — sem IA e sem custo. Mude à vontade.</p><div class="chips" role="group" aria-label="Detalhes para a sugestão">${ch.map((c,i)=>`<button class="chip" id="ch-${i}" data-a="chip" data-v="${i}" aria-pressed="${sel.includes(c)}">${esc(c)}</button>`).join('')}</div>${mud?'<div class="info sm">A sugestão mudou com a sua escolha, e o seu texto foi mantido. <button class="lnk" data-a="usarSug" id="bSug1">Usar a nova sugestão</button></div>':''}<label class="lbl" for="txt">Pedido</label><textarea id="txt" class="in" rows="8" maxlength="${lim}">${esc(txt)}</textarea><div class="row-sb"><span class="sm muted" id="cnt">${mil(txt.length)} de ${mil(lim)} letras</span><span id="sugL">${sugLink()}</span></div></section>`;
+}
+function secFormato(n){
+ const g=S.g,T=TEMAS[S.tema],v=g.modo==='video';
+ const op=(val,l,d)=>`<button class="fmt" id="f-${val==='1:1'?'q':'v'}" data-a="fmt" data-v="${val}" aria-pressed="${g.formato===val}"><b>${l}</b><span class="sm muted">${d}</span>${T.fmt===val?`<span class="tag mint">o ${esc(T.nome)} usa este</span>`:''}</button>`;
+ return `<section class="sec" aria-labelledby="h4s"><div class="sec-h"><h3 id="h4s">${n} · Formato</h3><span class="sm muted">${v?'em 720p':'sempre em 2K'}</span></div><div class="fmts">${op('9:16','Vertical 9:16','tela cheia')}${op('1:1','Quadrado 1:1','produto no centro')}</div>${g.formato!==T.fmt?`<div class="warn sm">O ${esc(T.nome)} usa ${T.fmt==='9:16'?'a mídia em tela cheia':'a mídia no centro'}: ${g.formato==='1:1'?'o quadrado':'o vertical'} aparece cortado no totem. Confira na prévia.</div>`:''}<p class="sm muted">${v?'O quadrado no vídeo pela IA ainda vai ser conferido no teste do DMS Graph: se o modelo não aceitar, sai vertical e o tema recorta o meio.':'2K porque o 1K vertical sai com menos de 600 pixels de largura e fica borrado no totem.'}</p></section>`;
+}
+function secLegenda(n){
+ const g=S.g,T=TEMAS[S.tema];
+ const f=(id,campo,rot,max,ph)=>`<div class="fld"><label class="lbl" for="${id}">${rot}</label><input class="in" id="${id}" data-l="${campo}" maxlength="${max}" value="${esc(g[campo])}" placeholder="${ph}"><span class="sm muted" id="${id}-c">${g[campo].length} de ${max}</span></div>`;
+ return `<section class="sec" aria-labelledby="h5s"><div class="sec-h"><h3 id="h5s">${n} · Legenda no totem</h3></div><p class="sm muted">A IA não escreve letras: ${esc(T.dica)} Mude quando quiser, sem gastar franquia.</p><div class="flds">${f('lk','k','Chapéu',40,'Ex.: Novidade')}${f('lt','t','Título',60,'Ex.: X-Bacon Duplo')}${f('ls','s','Subtítulo',80,S.tema==='vitrine'?'Ex.: R$ 38,90':'Ex.: Dois blends e cheddar')}</div></section>`;
+}
+/* Vídeo */
+function vMotivo(){return S.vid==='sem'?'A franquia de vídeo da empresa não foi liberada.':S.vid==='esgotada'?`Os ${S.vlimite} segundos do mês acabaram.`:'';}
+function secComo(){
+ const g=S.g,m=vMotivo(),semImg=S.graph!=='ligado';
+ const op=(v,l,d,tag,dis)=>`<button class="vo" id="vt-${v}" data-a="vtipo" data-v="${v}" aria-pressed="${g.vtipo===v}"${dis?' disabled':''}><b>${l}</b><span class="sm muted">${d}</span>${tag}</button>`;
+ return `<section class="sec" aria-labelledby="hv1"><div class="sec-h"><h3 id="hv1">1 · Como fazer o vídeo</h3></div><div class="vos">${op('ia','Animar com IA','Uma foto vira um vídeo de 4 a 8 s.',m?`<span class="sm err">${esc(m)}</span>`:'<span class="tag amb">franquia de vídeo</span>',!!m||semImg)}${op('gif','Movimento simples','GIF de 3 s: aproximação e brilho.','<span class="tag mint">grátis</span>',semImg)}${op('seu','Vídeo da loja','Um vídeo seu, ajustado ao totem.','<span class="tag mint">grátis · sem IA</span>',false)}</div></section>`;
+}
+function vgrid(){
+ const g=S.g;let itens=[];
+ if(g.vaba==='p')itens=PRODS.filter(p=>p.foto).map(p=>({key:'p:'+p.id,nome:p.nome,html:`<svg viewBox="0 0 200 170" aria-hidden="true"><use href="#${p.kind}"/></svg>`,full:false}));
+ if(g.vaba==='c')itens=S.criadas.filter(r=>r.tipo==='imagem').map(r=>({key:'c:'+r.id,nome:'Criada às '+r.hora,html:cena(r.est,r.fmt,r.kinds),full:true}));
+ if(g.vaba==='m')itens=S.midias.filter(m=>m.tipo==='imagem').map(m=>({key:'m:'+m.id,nome:m.t||'Sem título',html:cena(m.est,m.fmt,m.kinds),full:true}));
+ if(!itens.length)return `<p class="sm muted">${g.vaba==='c'?'Nenhuma imagem criada ainda. Crie na aba "Imagem" e volte aqui.':'Nada aqui.'}</p>`;
+ return itens.map(it=>`<button class="pc" id="vb-${it.key.replace(':','-')}" data-a="vbase" data-id="${it.key}" aria-pressed="${g.vbase===it.key}"><span class="pth${it.full?' full':''}">${it.html}</span><span class="pn">${esc(it.nome)}</span></button>`).join('');
+}
+function secBase(n){
+ const g=S.g;
+ const abas=[['p','Catálogo'],['c','Criadas com IA'],['m','Do carrossel']].map(([v,l])=>`<button class="seg-b" id="va-${v}" data-a="vaba" data-v="${v}" aria-pressed="${g.vaba===v}">${l}</button>`).join('');
+ return `<section class="sec" aria-labelledby="hv2"><div class="sec-h"><h3 id="hv2">${n} · A imagem de partida</h3><span class="sm muted">uma só</span></div><div class="seg" role="group" aria-label="De onde vem a imagem">${abas}</div><div class="pgrid">${vgrid()}</div><p class="sm muted">${g.vtipo==='gif'?'O GIF mexe só a câmera e passa um brilho: o produto fica igual.':'O vídeo parte desta imagem, então o produto é o da loja.'}</p></section>`;
+}
+function secDur(n){
+ const g=S.g,resta=S.vlimite-S.vusados;
+ return `<section class="sec" aria-labelledby="hv4"><div class="sec-h"><h3 id="hv4">${n} · Duração</h3><span class="sm muted">sem som</span></div><div class="fmts">${DURS.map(([d,r])=>`<button class="fmt" id="du-${d}" data-a="dur" data-v="${d}" aria-pressed="${g.dur===d}"${d>resta?' disabled':''}><b>${d} segundos</b><span class="sm muted">cerca de R$ ${r}</span>${d===6?'<span class="tag mint">recomendado</span>':''}</button>`).join('')}</div><p class="sm muted">Conta os segundos na franquia de vídeo. Preço estimado pelo teste real de 3 s (US$ 0,21); o teste da fase G0 confirma. No totem, o vídeo toca até o fim e passa para a próxima mídia.</p></section>`;
+}
+function secSeu(){
+ const g=S.g,u=g.vup;
+ let c=`<label class="drop" for="arqv">${SUBIR}<b>Escolher vídeo</b><span class="sm muted">MP4, MOV ou WebM · até 12 MB e 3 minutos</span><input id="arqv" class="sr" type="file" accept="video/mp4,video/quicktime,video/webm"></label>`;
+ if(u){
+  c+=`<ul class="ups"><li class="${u.erro?'bad':''}"><span class="uth">${u.url?`<video src="${u.url}" muted playsinline preload="metadata"></video>`:''}</span><span><b class="sm">${esc(u.nome)}</b><span class="sm ${u.erro?'err':'muted'}">${u.erro?esc(u.erro):mb(u.mb)+(u.seg?' · '+mmss(u.seg):' · lendo a duração…')}</span></span><button class="btn ghost" id="upv" data-a="tiraVup">Tirar</button></li></ul>`;
+  if(!u.erro&&u.seg){
+   const max=u.seg;
+   c+=`<div class="flds"><div class="fld"><label class="lbl" for="vini">Começa em <span id="vini-t">${mmss(g.vini)}</span></label><input type="range" id="vini" min="0" max="${max}" step="0.5" value="${g.vini}"></div><div class="fld"><label class="lbl" for="vfim">Termina em <span id="vfim-t">${mmss(g.vfim)}</span></label><input type="range" id="vfim" min="0" max="${max}" step="0.5" value="${g.vfim}"></div><p class="sm muted" id="vdur">Trecho de ${mmss(g.vfim-g.vini)} — até 15 s.</p></div><div class="fmts"><button class="fmt" id="fit-p" data-a="vfit" data-v="preencher" aria-pressed="${g.vfit==='preencher'}"><b>Encher a tela</b><span class="sm muted">corta as bordas</span><span class="tag mint">recomendado</span></button><button class="fmt" id="fit-e" data-a="vfit" data-v="encaixar" aria-pressed="${g.vfit==='encaixar'}"><b>Caber inteiro</b><span class="sm muted">com faixas</span></button></div>`;
+  }
+ }
+ return `<section class="sec" aria-labelledby="hv5"><div class="sec-h"><h3 id="hv5">2 · O vídeo da loja</h3></div>${c}<p class="sm muted">O DMS Graph deixa em ${TEMAS[S.tema].fmt==='1:1'?'1:1':'9:16'}, comprime, tira os dados do celular e faz a capa. Sem IA e sem franquia.</p></section>`;
+}
+function podeCriar(){
+ const g=S.g;
+ if(g.fase==='criando')return{ok:false,m:'Criando…'};
+ if(g.modo==='video'){
+  if(g.vtipo==='seu'){
+   if(!g.vup)return{ok:false,m:'Escolha um vídeo.'};
+   if(g.vup.erro)return{ok:false,m:'Tire o vídeo com problema.'};
+   if(!g.vup.seg)return{ok:false,m:'Lendo a duração…'};
+   if(g.vfim-g.vini<1)return{ok:false,m:'Escolha um trecho de ao menos 1 s.'};
+   return{ok:true,m:''};
+  }
+  if(S.graph!=='ligado')return{ok:false,m:''};
+  if(!baseDe(g))return{ok:false,m:'Escolha a imagem de partida.'};
+  if(g.vtipo==='ia'){
+   if(vMotivo())return{ok:false,m:vMotivo()};
+   if(S.vusados+g.dur>S.vlimite)return{ok:false,m:'Faltam segundos na franquia do mês.'};
+   if(!g.vtexto.trim())return{ok:false,m:'Escreva o pedido.'};
+  }
+  return{ok:true,m:''};
+ }
+ if(S.graph!=='ligado')return{ok:false,m:''};
+ if(S.usadas>=S.limite)return{ok:false,m:'As imagens do mês acabaram.'};
+ if(g.origem==='catalogo'&&!g.sel.length)return{ok:false,m:'Escolha ao menos um produto com foto.'};
+ if(g.origem==='upload'&&!g.ups.length)return{ok:false,m:'Envie ao menos uma foto.'};
+ if(g.origem==='upload'&&g.ups.some(u=>u.erro))return{ok:false,m:'Tire a foto com problema.'};
+ if(fotosDe(g)>3)return{ok:false,m:'Até 3 fotos no total.'};
+ if(!g.texto.trim())return{ok:false,m:'Escreva o pedido.'};
+ return{ok:true,m:''};
+}
+function rodape(){
+ const g=S.g,ok=podeCriar(),v=g.modo==='video';
+ let fq;
+ if(v&&g.vtipo==='ia'){const pct=Math.min(100,Math.round(S.vusados/S.vlimite*100)),semF=S.vid==='sem';fq=`<div class="franq"><div class="row-sb"><span class="sm">${semF?'<b>Franquia de vídeo não liberada</b>':`<b>${S.vusados} de ${S.vlimite}</b> segundos de vídeo neste mês`}</span><span class="sm muted larga">franquia da empresa no DMS Graph</span></div>${semF?'':`<div class="meter${S.vusados>=S.vlimite?' full':''}" role="progressbar" aria-label="Franquia de vídeo do mês" aria-valuemin="0" aria-valuemax="${S.vlimite}" aria-valuenow="${S.vusados}"><i style="width:${pct}%"></i></div>`}<p class="sm muted">Este vídeo: ${g.dur} s, cerca de R$ ${DURS.find(d=>d[0]===g.dur)[1]}. Recusado ou com falha não conta.</p></div>`;}
+ else if(v)fq=`<div class="franq"><p class="sm muted">${g.vtipo==='gif'?'Sem IA e sem franquia: o GIF sai em poucos segundos.':'Sem IA e sem franquia: o DMS Graph corta, ajusta e comprime.'}</p></div>`;
+ else{const pct=Math.min(100,Math.round(S.usadas/S.limite*100));fq=`<div class="franq"><div class="row-sb"><span class="sm"><b>${S.usadas} de ${S.limite}</b> imagens neste mês</span><span class="sm muted larga">franquia da empresa no DMS Graph</span></div><div class="meter${S.usadas>=S.limite?' full':''}" role="progressbar" aria-label="Franquia de imagens do mês" aria-valuemin="0" aria-valuemax="${S.limite}" aria-valuenow="${S.usadas}"><i style="width:${pct}%"></i></div><p class="sm muted">Cada imagem conta 1 (cerca de R$ 0,30). Recusada ou com falha não conta.</p></div>`;}
+ const rot=v?{ia:'Criar vídeo',gif:'Criar movimento',seu:'Ajustar vídeo'}[g.vtipo]:(S.criadas.some(r=>r.tipo==='imagem')?'Criar outra':'Criar imagem');
+ return `${fq}<div class="df-b">${ok.m?`<span class="why">${esc(ok.m)}</span>`:''}<button class="btn ghost" data-a="fechar">Fechar</button><button class="btn pri" id="bCriar" data-a="criar"${ok.ok?'':' disabled'}>${SPK}${rot}</button></div>`;
+}
+function rG(){
+ if(!S.aberta)return;
+ const g=S.g,T=TEMAS[S.tema],foco=document.activeElement&&document.activeElement.id,body=$('#dBody'),top=body.scrollTop;
+ $('#dSub').textContent=`Tema em uso: ${T.nome} · ${g.modo==='video'?'vídeo ':''}${g.formato==='1:1'?'quadrado (1:1)':'vertical (9:16)'}`;
+ const bloqueioGeral=S.graph==='nao'||S.graph==='semperm';
+ if(bloqueioGeral){body.innerHTML=bloqueio(S.graph);$('#dFoot').innerHTML='<div class="df-b"><button class="btn" data-a="fechar">Fechar</button></div>';}
+ else if(g.modo==='video'){
+  let c=modoSec()+erroBox()+blocoCriadas()+secComo();
+  if(g.vtipo==='seu')c+=secSeu()+secLegenda(3);
+  else if(g.vtipo==='gif')c+=secBase(2)+secLegenda(3);
+  else c+=secBase(2)+secPedido(3,'O movimento')+secDur(4)+secFormato(5)+secLegenda(6);
+  body.innerHTML=c;$('#dFoot').innerHTML=rodape();
+ }else{
+  const tipo=S.graph==='ligado'&&S.usadas>=S.limite?'esgotada':S.graph;
+  if(tipo!=='ligado'){body.innerHTML=modoSec()+bloqueio(tipo)+(tipo==='esgotada'?blocoCriadas():'');$('#dFoot').innerHTML='<div class="df-b"><button class="btn" data-a="fechar">Fechar</button></div>';}
+  else{body.innerHTML=modoSec()+erroBox()+blocoCriadas()+sec1()+sec2()+secPedido(3,'O pedido ao DMS Graph')+secFormato(4)+secLegenda(5);$('#dFoot').innerHTML=rodape();}
+ }
+ body.scrollTop=top;
+ if(foco){const el=document.getElementById(foco);if(el&&!el.disabled)el.focus({preventScroll:true});}
+}
+let voltar=null;
+function abrir(){
+ if(!S.g){S.g=novoG();recalc(false);}
+ S.aberta=true;voltar=document.activeElement;
+ $('#scrim').classList.add('on');$('#drawer').hidden=false;document.body.style.overflow='hidden';
+ rG();$('#dX').focus();
+}
+function fechar(){
+ if(!S.aberta)return;
+ S.aberta=false;$('#scrim').classList.remove('on');$('#drawer').hidden=true;document.body.style.overflow='';
+ const alvo=voltar&&document.contains(voltar)?voltar:$('#tileIA');if(alvo)alvo.focus();
+}
+function kindsDe(g){
+ if(g.origem==='catalogo')return g.sel.map(id=>P(id).kind);
+ if(g.origem==='upload')return['burger'];
+ return g.sel.length?[P(g.sel[0]).kind]:[];
+}
+function hora(){const d=new Date();return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;}
+function criar(rapido,lento){
+ const g=S.g;if(!podeCriar().ok)return;
+ g.fase='criando';g.erro=null;if(!g.repetir)g.chave=Math.random().toString(36).slice(2,10);g.repetir=false;
+ let snap;
+ if(g.modo==='video'){
+  const b=baseDe(g),T=TEMAS[S.tema];
+  if(g.vtipo==='seu')snap={tipo:'video',origemV:'seu',est:T.est,fmt:T.fmt,kinds:['burger'],seg:Math.round((g.vfim-g.vini)*10)/10,src:g.vup.url,ini:g.vini,pedido:`Vídeo da loja: ${g.vup.nome}, de ${mmss(g.vini)} a ${mmss(g.vfim)}, ${g.vfit==='preencher'?'enchendo a tela':'cabendo inteiro'}.`};
+  else snap={tipo:g.vtipo==='gif'?'gif':'video',origemV:g.vtipo,est:b.est||T.est,fmt:g.vtipo==='gif'?(b.fmt||T.fmt):g.formato,kinds:b.kinds,seg:g.vtipo==='gif'?3:g.dur,pedido:g.vtipo==='gif'?'Movimento simples (GIF de 3 s, sem IA): aproximação lenta e um brilho passando.':g.vtexto};
+ }else snap={tipo:'imagem',est:TEMAS[S.tema].est,fmt:g.formato,kinds:kindsDe(g),pedido:g.texto};
+ rG();rLista();
+ const longo=g.modo==='video'&&g.vtipo!=='gif';
+ const ms=rapido?60:lento?9000:(matchMedia('(prefers-reduced-motion: reduce)').matches?700:longo?3400:2200);
+ clearTimeout(S.timer);
+ S.timer=setTimeout(()=>{
+  if(S.g!==g)return;
+  g.fase='montar';
+  const pago=snap.tipo==='imagem'||(snap.tipo==='video'&&snap.origemV==='ia');
+  const res=pago?S.res:(S.res==='falha'?'falha':'ok');
+  if(res==='ok'){
+   if(snap.tipo==='imagem')S.usadas++;
+   if(snap.tipo==='video'&&snap.origemV==='ia')S.vusados+=snap.seg;
+   const r={id:'r'+Date.now(),hora:hora(),usada:false,...snap};
+   S.criadas.unshift(r);g.atual=r.id;
+   if(!S.aberta)toast('Ficou pronto: está em Criar com IA › Criadas com IA.');
+  }else g.erro=res;
+  syncCtrl();rG();rLista();
+ },ms);
+}
+function usar(){
+ const g=S.g,r=atualDe();if(!r||r.usada)return;
+ if(S.tema==='vitrine'&&S.midias.length>=6)return;
+ r.usada=true;
+ S.midias.push({id:'n'+r.id,tipo:r.tipo,seg:r.seg,src:r.src,ini:r.ini,est:r.est,fmt:r.fmt,kinds:[...r.kinds],k:g.k,t:g.t,s:g.s,ia:r.tipo==='imagem'||r.origemV==='ia'});
+ S.tv=S.midias.length-1;S.salvou=false;
+ rLista();
+ toast('Mídia no fim do carrossel. Clique em "Salvar aparência" para os totens receberem.');
+ const nx=S.criadas.find(x=>!x.usada);
+ if(nx){g.atual=nx.id;rG();}else fechar();
+}
+function descartar(){
+ const g=S.g,r=atualDe();if(!r)return;
+ const pago=r.tipo==='imagem'||r.origemV==='ia';
+ confirmar(`Descartar ${r.tipo==='imagem'?'esta imagem':'este '+(r.tipo==='gif'?'GIF':'vídeo')}?`,pago?'Já contou na franquia deste mês e não volta.':'Não volta, mas não gastou franquia.','Descartar',()=>{S.criadas=S.criadas.filter(x=>x!==r);g.atual=S.criadas[0]?S.criadas[0].id:null;rG();rLista();toast('Descartado.');});
+}
+function origem(v){
+ const g=S.g;if(g.origem===v)return;g.origem=v;
+ if(v==='catalogo'){g.sel=g.sel.filter(id=>P(id).foto).slice(0,3-(g.refOn?1:0));if(!g.sel.length)g.sel=['xbacon'];}
+ if(v==='sem')g.sel=g.sel.slice(0,1);
+ recalc(true);rG();
+}
+function prod(id){
+ const g=S.g,p=P(id);
+ if(g.origem==='sem')g.sel=g.sel[0]===id?[]:[id];
+ else{
+  const i=g.sel.indexOf(id);
+  if(i>=0)g.sel.splice(i,1);
+  else{if(!p.foto)return;if(fotosDe(g)>=3){toast('Até 3 fotos no total'+(g.refOn?', contando a referência do carrossel':'')+'.');return;}g.sel.push(id);}
+ }
+ recalc(true);rG();
+}
+function arquivos(files){
+ const g=S.g,livres=Math.max(0,3-(g.refOn?1:0)-g.ups.length),fs=[...files];
+ let soma=g.ups.reduce((a,u)=>a+(u.erro?0:u.mb),0);
+ fs.slice(0,livres).forEach(f=>{
+  const v=f.size/1048576;let erro=null;
+  if(!/^image\/(jpeg|png|webp)$/.test(f.type))erro='Não é JPG, PNG nem WEBP';
+  else if(v>5)erro=`Tem ${mb(v)} — o limite é 5 MB por foto`;
+  else if(soma+v>12)erro='Passa de 12 MB somando as fotos';
+  if(!erro)soma+=v;
+  g.ups.push({nome:f.name,mb:v,url:erro?null:URL.createObjectURL(f),erro});
+ });
+ if(fs.length>livres)toast('Até 3 fotos no total: as que passaram ficaram de fora.');
+ recalc(true);rG();
+}
+function arquivoVideo(f){
+ const g=S.g;if(!f)return;
+ if(g.vup&&g.vup.url)URL.revokeObjectURL(g.vup.url);
+ const v=f.size/1048576;let erro=null;
+ if(!/^video\/(mp4|quicktime|webm)$/.test(f.type))erro='Não é MP4, MOV nem WebM';
+ else if(v>12)erro=`Tem ${mb(v)} — o limite é 12 MB`;
+ g.vup={nome:f.name,mb:v,url:erro?null:URL.createObjectURL(f),seg:0,erro};
+ if(!erro){
+  const el=document.createElement('video');el.preload='metadata';el.muted=true;
+  el.onloadedmetadata=()=>{const d=el.duration;if(!isFinite(d)||!d){g.vup.erro='Não deu para ler este vídeo';}else if(d>180){g.vup.erro=`Tem ${mmss(d)} — o limite é 3 minutos`;}else{g.vup.seg=Math.round(d*10)/10;g.vini=0;g.vfim=Math.min(15,g.vup.seg);}rG();};
+  el.onerror=()=>{g.vup.erro='Não deu para ler este vídeo';rG();};
+  el.src=g.vup.url;
+ }
+ rG();
+}
+
+/* Diálogo e aviso */
+function confirmar(t,x,okTxt,fn){S.dlgFn=fn;$('#dlgT').textContent=t;$('#dlgX').textContent=x;$('#dlgSim').textContent=okTxt;$('#dlgS').classList.add('on');$('#dlgNao').focus();}
+function fecharDlg(){$('#dlgS').classList.remove('on');S.dlgFn=null;}
+let tTo=0;
+function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(tTo);tTo=setTimeout(()=>{t.hidden=true;},4200);}
+
+/* Integrações */
+const IGS=[['nao','Não ligado'],['janela','Antes de ligar'],['volta','Na volta'],['ligado','Ligado'],['falta','Falta permissão'],['desl','Desligado no Graph'],['erro','Erro na volta']];
+function medidor(rot,us,lim,un){return `<div class="franq"><div class="row-sb"><span class="sm"><b>${us} de ${lim}</b> ${un} neste mês</span><span class="sm muted">${rot}</span></div><div class="meter${us>=lim?' full':''}" role="progressbar" aria-label="${rot}" aria-valuemin="0" aria-valuemax="${lim}" aria-valuenow="${us}"><i style="width:${Math.min(100,Math.round(us/lim*100))}%"></i></div></div>`;}
+function rInteg(){
+ const pres=S.perfil==='presidente',dis=pres?'':' disabled',so=pres?'':'<p class="sm muted">Só o presidente liga, desliga e pede permissão.</p>';
+ $('#igseg').innerHTML=IGS.map(([v,l])=>`<button class="seg-b" id="ig-${v}" data-a="ig" data-v="${v}" aria-pressed="${S.ig===v}">${l}</button>`).join('');
+ const intro='<p>Crie imagens e vídeos para a tela de descanso com IA, a partir das fotos do catálogo. Usa as franquias da empresa no DMS Graph — as mesmas do Regem e do Liame.</p>';
+ const perms='<ul class="ul sm"><li><b>Editar fotos</b> — partir das fotos do catálogo; também faz o movimento simples (GIF).</li><li><b>Criar imagens</b> — a imagem sem foto.</li><li><b>Criar vídeos</b> — o vídeo pela IA, a partir de uma imagem.</li><li><b>Ajustar vídeos</b> — o vídeo da loja (cortar, 9:16, comprimir), sem IA.</li></ul>';
+ let tag='',corpo='',acao='';
+ switch(S.ig){
+  case 'nao':case 'janela':tag='<span class="tag">Não ligado</span>';corpo=intro+'<ul class="ul sm muted"><li>Cada imagem conta 1 na franquia de imagens (cerca de R$ 0,30); o vídeo pela IA conta os segundos na franquia de vídeo (cerca de R$ 2,50 por 6 s).</li><li>Nada é criado sem alguém pedir.</li></ul>';acao=`<button class="btn pri" data-a="ig" data-v="janela"${dis}>Ligar o DMS Graph</button>${so}`;break;
+  case 'volta':tag='<span class="tag amb">Ligando…</span>';corpo='<p role="status">Ligando ao DMS Graph: conferindo a autorização e as permissões. Não feche esta página.</p>';break;
+  case 'ligado':tag='<span class="tag mint">Ligado</span>';corpo=`<dl class="kv"><dt>Ligado por</dt><dd>o presidente, em 10/12/2026 às 14:05</dd><dt>Permissões</dt><dd>Editar fotos · Criar imagens · Criar vídeos · Ajustar vídeos</dd><dt>Última criação</dt><dd>hoje, 14:32</dd></dl>${medidor('imagens, renova no dia 1º',S.usadas,S.limite,'imagens')}${medidor('vídeo pela IA, em segundos',S.vusados,S.vlimite,'segundos')}`;acao=`<button class="btn danger" data-a="igDesligar"${dis}>Desligar</button>${so}`;break;
+  case 'falta':tag='<span class="tag amb">Falta permissão</span>';corpo='<p>Ligado, mas sem a permissão de <b>criar vídeos</b>: o "Animar com IA" fica desligado. Imagem, GIF e vídeo da loja continuam.</p><dl class="kv"><dt>Tem</dt><dd>Editar fotos · Criar imagens · Ajustar vídeos</dd><dt>Falta</dt><dd>Criar vídeos</dd></dl>';acao=`<button class="btn pri" data-a="ig" data-v="janela"${dis}>Pedir a permissão</button>${so}`;break;
+  case 'desl':tag='<span class="tag red">Desligado no DMS Graph</span>';corpo='<p>A ligação foi desfeita do lado do DMS Graph em 09/12/2026. O "Criar com IA" não cria até ligar de novo. O que já está no carrossel continua nos totens.</p>';acao=`<button class="btn pri" data-a="ig" data-v="janela"${dis}>Ligar de novo</button>${so}`;break;
+  default:tag='<span class="tag red">Não ligou</span>';corpo='<p>A autorização foi cancelada ou venceu antes de voltar ao GoGeM. Nada mudou.</p>';acao=`<button class="btn pri" data-a="ig" data-v="janela"${dis}>Tentar de novo</button>${so}`;
+ }
+ const janela=S.ig==='janela'?`<div class="igm" role="group" aria-labelledby="igmT"><h3 id="igmT">Ligar o DMS Graph ao GoGeM</h3><p class="sm">Você entra com o seu DMS ID e autoriza. O GoGeM pede:</p>${perms}<p class="sm muted">Vale para a empresa inteira. As franquias são as da empresa no DMS Graph, as mesmas do Regem e do Liame. Só o presidente liga.</p><div class="acts"><button class="btn ghost" data-a="ig" data-v="nao">Cancelar</button><button class="btn pri" data-a="ig" data-v="volta"${dis}>Continuar no DMS Graph</button></div></div>`:'';
+ $('#igcard').innerHTML=`<div class="card"><div class="row-sb"><h3>DMS Graph</h3>${tag}</div>${corpo}${acao?`<div class="acts-l">${acao}</div>`:''}${janela}</div>`;
+}
+
+/* Estados */
+const ESTADOS=[
+ ['Montando o pedido','A gaveta aberta com a foto do catálogo escolhida e a sugestão pronta.',{}],
+ ['Criando','O DMS Graph trabalhando; pode fechar a gaveta.',{criar:1,lento:1}],
+ ['Pronta, com a prévia no tema','A imagem dentro do tema em uso, com a legenda.',{criar:1,rapido:1}],
+ ['Várias criadas','Compare e escolha; as não usadas ficam 7 dias.',{criadas:3}],
+ ['Recusada pelo criador','Nada é descontado; mude o pedido.',{criar:1,rapido:1,res:'recusa'}],
+ ['Falha (sem resposta)','"Tentar de novo" usa o mesmo pedido e não conta duas vezes.',{criar:1,rapido:1,res:'falha'}],
+ ['Foto enviada grande demais','A foto passa de 5 MB e o botão diz por quê.',{grande:1}],
+ ['Sem foto','A IA desenha pelo nome e pela descrição, com o aviso.',{origem:'sem'}],
+ ['Seguindo o estilo de uma mídia','Uma mídia do carrossel entra como referência de luz e cores.',{ref:1}],
+ ['Formato diferente do tema','Quadrada no Brasa 2.0: o aviso de corte.',{fmt:'1:1',criadas:1}],
+ ['Pedido mudado à mão','A sugestão nova é oferecida e não apaga o texto da pessoa.',{editado:1}],
+ ['DMS Graph não ligado · presidente','O caminho para Integrações.',{graph:'nao'}],
+ ['DMS Graph não ligado · gerente','Só o presidente liga.',{graph:'nao',perfil:'gerente'}],
+ ['Sem permissão de editar fotos','O presidente pede de novo em Integrações.',{graph:'semperm'}],
+ ['Sem franquia de imagens','Quem libera é a DMS; o vídeo da loja e o GIF seguem.',{graph:'semfranq'}],
+ ['Imagens do mês esgotadas','As criadas continuam usáveis.',{graph:'esgotada',criadas:1}],
+ ['Vitrine com 6 mídias','O Vitrine mostra até 6: tire uma antes de usar.',{tema:'vitrine',seis:1,criadas:1}]
+];
+const ESTADOSV=[
+ ['Vídeo pela IA · montando','A imagem de partida, o movimento sugerido pelo tema e a duração com o preço.',{modo:'video'}],
+ ['Vídeo pela IA · criando','O DMS Graph trabalhando; pode fechar a gaveta.',{modo:'video',criar:1,lento:1}],
+ ['Vídeo pronto, tocando no tema','O vídeo de 6 s dentro do Brasa 2.0, com a legenda.',{modo:'video',criar:1,rapido:1}],
+ ['Vídeo pela IA no Estúdio','O vídeo quadrado girando no disco colorido.',{modo:'video',tema:'estudio',criar:1,rapido:1}],
+ ['Movimento simples (GIF, grátis)','Aproximação e brilho de 3 s; já funciona nos totens de hoje.',{modo:'video',vtipo:'gif',criar:1,rapido:1,tema:'neon'}],
+ ['Vídeo da loja · escolher o trecho','Envie um vídeo seu para ver o trecho e o encaixe.',{modo:'video',vtipo:'seu'}],
+ ['Vídeo da loja · longo demais','Passa de 3 minutos e o botão diz por quê.',{modo:'video',vtipo:'seu',vlongo:1}],
+ ['Sem franquia de vídeo','O "Animar com IA" fica desligado; GIF e vídeo da loja seguem.',{modo:'video',vid:'sem',vtipo:'gif'}],
+ ['Segundos do mês esgotados','Mostra quanto falta e o dia que renova.',{modo:'video',vid:'esgotada',vtipo:'gif'}],
+ ['Recusado pelo criador de vídeo','Nada é descontado; mude o movimento.',{modo:'video',criar:1,rapido:1,res:'recusa'}],
+ ['Totem antigo ou fraco','O vídeo no carrossel aparece como a capa parada.',{modo:'video',criar:1,rapido:1,velho:1}]
+];
+function verEstado(lst,i){
+ const o=lst[i][2];
+ clearTimeout(S.timer);fechar();
+ S.tema=o.tema||'brasa';S.res=o.res||'ok';S.perfil=o.perfil||'presidente';S.vid=o.vid||'ok';S.totem=o.velho?'velho':'novo';
+ if(o.graph==='esgotada'){S.graph='ligado';S.usadas=S.limite;}else{S.graph=o.graph||'ligado';S.usadas=12;}
+ S.vusados=o.vid==='esgotada'?S.vlimite:18;
+ resetMidias();
+ if(o.seis){while(S.midias.length<6){const b=MID0[S.midias.length%3];S.midias.push({...b,id:'x'+S.midias.length,kinds:[...b.kinds]});}S.salvo=JSON.stringify(S.midias);}
+ S.g=novoG();
+ if(o.modo)S.g.modo=o.modo;
+ if(o.vtipo)S.g.vtipo=o.vtipo;
+ if(o.origem)S.g.origem=o.origem;
+ if(o.ref){S.g.refOn=true;S.g.ref='m2';}
+ if(o.grande){S.g.origem='upload';S.g.ups=[{nome:'foto-do-balcao.jpg',mb:7.2,url:null,erro:'Tem 7,2 MB — o limite é 5 MB por foto'}];}
+ if(o.vlongo)S.g.vup={nome:'video-do-balcao.mp4',mb:9.8,url:null,seg:0,erro:'Tem 4:12 — o limite é 3 minutos'};
+ recalc(false);
+ if(o.fmt){S.g.formato=o.fmt;S.g.fmtMexido=true;}
+ S.criadas=[];
+ for(let n=0;n<(o.criadas||0);n++){const ks=[['burger'],['burger','fries'],['shake']][n%3];S.criadas.push({id:'f'+n,tipo:'imagem',hora:['14:32','14:29','14:25'][n%3],usada:false,est:TEMAS[S.tema].est,fmt:o.fmt||TEMAS[S.tema].fmt,kinds:ks,pedido:S.g.texto});}
+ if(o.editado){S.g.texto=S.g.texto.replace('tábua escura','tábua de madeira clara');S.g.editado=true;S.g.chips=['Queijo derretendo'];recalc(true);}
+ if(S.criadas.length)S.g.atual=S.criadas[0].id;
+ syncCtrl();
+ if(location.hash!=='#carrossel')history.replaceState(null,'','#carrossel');
+ route();rLista();rInteg();abrir();
+ if(o.criar)criar(!!o.rapido,!!o.lento);
+}
+
+/* Controles, rotas e eventos */
+function syncCtrl(){
+ $('#cTema').value=S.tema;$('#cPerfil').value=S.perfil;$('#cPerfil2').value=S.perfil;$('#cRes').value=S.res;$('#cTotem').value=S.totem;
+ $('#cGraph').value=S.graph==='ligado'&&S.usadas>=S.limite?'esgotada':S.graph;
+ $('#cVid').value=S.vid==='ok'&&S.vusados>=S.vlimite?'esgotada':S.vid;
+}
+const VIEWS=['carrossel','estados','integracao','pedido','video','decisoes'];
+function route(){
+ const h=location.hash.slice(1),v=VIEWS.includes(h)?h:'carrossel';
+ VIEWS.forEach(x=>{$('#v-'+x).hidden=x!==v;const a=document.querySelector(`.tabs a[href="#${x}"]`);if(x===v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+ if(v!=='carrossel')fechar();
+}
+function trocarSug(){const g=S.g;if(g.modo==='video'){g.veditado=false;g.vsugMudou=false;}else{g.editado=false;g.sugMudou=false;}recalc(false);rG();}
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-a]');if(!el||el.disabled)return;
+ const a=el.dataset.a,v=el.dataset.v,id=el.dataset.id,i=+el.dataset.i;
+ const g=S.g;
+ const A={
+  abrir,fechar,usar,descartar,
+  criar:()=>criar(),
+  denovo:()=>{g.repetir=true;criar();},
+  modo:()=>{if(g.modo===v)return;g.modo=v;g.erro=null;if(!g.fmtMexido)g.formato=TEMAS[S.tema].fmt;recalc(false);rG();},
+  vtipo:()=>{g.vtipo=v;g.erro=null;recalc(false);rG();},
+  vaba:()=>{g.vaba=v;rG();},
+  vbase:()=>{g.vbase=id;recalc(true);rG();},
+  dur:()=>{g.dur=+v;recalc(true);rG();},
+  vfit:()=>{g.vfit=v;rG();},
+  tiraVup:()=>{if(g.vup&&g.vup.url)URL.revokeObjectURL(g.vup.url);g.vup=null;rG();},
+  origem:()=>origem(v),
+  prod:()=>prod(id),
+  ref:()=>{g.ref=id;recalc(true);rG();},
+  chip:()=>{const vid=g.modo==='video',lst=vid?VCHIPS:CHIPS,arr=vid?g.vchips:g.chips,c=lst[+v],k=arr.indexOf(c);if(k>=0)arr.splice(k,1);else arr.push(c);recalc(true);rG();},
+  usarSug:trocarSug,
+  fmt:()=>{g.formato=v;g.fmtMexido=v!==TEMAS[S.tema].fmt;recalc(true);rG();},
+  ver:()=>{g.atual=id;rG();},
+  tiraUp:()=>{const u=g.ups.splice(i,1)[0];if(u&&u.url)URL.revokeObjectURL(u.url);recalc(true);rG();},
+  tira:()=>{S.midias.splice(i,1);S.salvou=false;rLista();},
+  add:()=>toast('Abre o envio de foto ou GIF, como hoje.'),
+  salvar:()=>{S.salvo=JSON.stringify(S.midias);S.salvou=true;rLista();toast('Aparência salva.');},
+  tvPrev:()=>{const n=S.midias.length;if(n){S.tv=(S.tv-1+n)%n;rTotem();}},
+  tvNext:()=>{const n=S.midias.length;if(n){S.tv=(S.tv+1)%n;rTotem();}},
+  irIg:()=>fechar(),
+  ig:()=>{S.ig=v;rInteg();},
+  igDesligar:()=>confirmar('Desligar o DMS Graph?','O "Criar com IA" para de criar no carrossel. O que já está no carrossel continua nos totens. Para voltar, o presidente liga de novo.','Desligar',()=>{S.ig='nao';rInteg();toast('DMS Graph desligado.');}),
+  estado:()=>verEstado(ESTADOS,i),
+  estadoV:()=>verEstado(ESTADOSV,i),
+  dlgNao:fecharDlg,
+  dlgSim:()=>{const f=S.dlgFn;fecharDlg();if(f)f();}
+ };
+ const f=A[a];if(f)f();
+});
+document.addEventListener('input',e=>{
+ const t=e.target,g=S.g;
+ if(t.id==='busca'){g.busca=t.value;$('#pgrid').innerHTML=pgrid();return;}
+ if(t.id==='txt'){
+  if(g.modo==='video'){g.vtexto=t.value;g.veditado=t.value!==montarV(g,S.tema);if(!g.veditado)g.vsugMudou=false;}
+  else{g.texto=t.value;g.editado=t.value!==montar(g,S.tema);if(!g.editado)g.sugMudou=false;}
+  $('#cnt').textContent=`${mil(t.value.length)} de ${mil(limTexto(g))} letras`;$('#sugL').innerHTML=sugLink();$('#dFoot').innerHTML=rodape();return;
+ }
+ if(t.id==='vini'||t.id==='vfim'){
+  const val=+t.value;
+  if(t.id==='vini'){g.vini=Math.min(val,g.vfim-1);if(g.vfim-g.vini>15)g.vfim=g.vini+15;}
+  else{g.vfim=Math.max(val,g.vini+1);if(g.vfim-g.vini>15)g.vini=g.vfim-15;}
+  g.vini=Math.max(0,g.vini);g.vfim=Math.min(g.vup.seg,g.vfim);
+  $('#vini').value=g.vini;$('#vfim').value=g.vfim;$('#vini-t').textContent=mmss(g.vini);$('#vfim-t').textContent=mmss(g.vfim);$('#vdur').textContent=`Trecho de ${mmss(g.vfim-g.vini)} — até 15 s.`;$('#dFoot').innerHTML=rodape();return;
+ }
+ if(t.dataset.l){g[t.dataset.l]=t.value;g.legMexida=true;const c=document.getElementById(t.id+'-c');if(c)c.textContent=`${t.value.length} de ${t.maxLength}`;const pv=$('#pv'),at=atualDe();if(pv&&at)pv.innerHTML=tela(S.tema,{...at,k:g.k,t:g.t,s:g.s,id:'prev'});return;}
+ if(t.dataset.f){const m=S.midias[+t.dataset.i];if(m){m[t.dataset.f]=t.value;S.salvou=false;rSave();rTotem();}return;}
+ if(t.id==='cham'){S.chamada=t.value;rTotem();}
+});
+document.addEventListener('change',e=>{
+ const t=e.target;
+ if(t.id==='refOn'){const g=S.g;g.refOn=t.checked;if(!S.midias.some(m=>m.id===g.ref))g.ref=S.midias[0]?S.midias[0].id:null;recalc(true);rG();return;}
+ if(t.id==='arq'){arquivos(t.files);return;}
+ if(t.id==='arqv'){arquivoVideo(t.files[0]);return;}
+ if(t.id==='cTema'){S.tema=t.value;if(S.g){if(!S.g.fmtMexido)S.g.formato=TEMAS[S.tema].fmt;recalc(true);}rLista();rG();return;}
+ if(t.id==='cPerfil'||t.id==='cPerfil2'){S.perfil=t.value;syncCtrl();rG();rInteg();return;}
+ if(t.id==='cGraph'){if(t.value==='esgotada'){S.graph='ligado';S.usadas=S.limite;}else{S.graph=t.value;if(S.usadas>=S.limite)S.usadas=12;}syncCtrl();rLista();rG();rInteg();return;}
+ if(t.id==='cVid'){if(t.value==='esgotada'){S.vid='ok';S.vusados=S.vlimite;}else{S.vid=t.value;if(S.vusados>=S.vlimite)S.vusados=18;}syncCtrl();rG();rInteg();return;}
+ if(t.id==='cRes'){S.res=t.value;return;}
+ if(t.id==='cTotem'){S.totem=t.value;rTotem();rG();return;}
+ if(t.id==='tipoD'){$('#medit').hidden=t.value!=='carrossel';}
+});
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Escape')return;
+ if($('#dlgS').classList.contains('on')){fecharDlg();return;}
+ if(S.aberta)fechar();
+});
+window.addEventListener('hashchange',route);
+
+/* Início */
+$('#cTema').innerHTML=Object.entries(TEMAS).map(([k,T])=>`<option value="${k}">${esc(T.nome)}</option>`).join('');
+const cartoes=(lst,acao)=>lst.map(([t,d],i)=>`<article class="dec"><h3>${esc(t)}</h3>${d?`<p class="sm muted">${esc(d)}</p>`:''}<div><button class="btn" data-a="${acao}" data-i="${i}">Ver no protótipo</button></div></article>`).join('');
+$('#lsEstados').innerHTML=cartoes(ESTADOS,'estado');
+$('#lsEstadosV').innerHTML=cartoes(ESTADOSV,'estadoV');
+$('#tbTemas').innerHTML=Object.values(TEMAS).map(T=>{const l=T.leg(P('xbacon'));return `<tr><td><b>${esc(T.nome)}</b></td><td>${esc(T.uso)}</td><td>${T.fmt==='9:16'?'Vertical 9:16':'Quadrado 1:1'}</td><td>${esc(T.q+' '+T.f+' '+T.e)}</td><td>${esc(T.mov)}</td><td>${[l.k&&'Chapéu: '+l.k,l.t&&'Título: '+l.t,l.s&&'Subtítulo: '+l.s].filter(Boolean).map(esc).join('<br>')}</td></tr>`;}).join('');
+$('#exPedido').textContent=montar({origem:'catalogo',sel:['xbacon','batata'],ups:[],refOn:true,ref:'m2',chips:['Queijo derretendo']},'brasa');
+$('#exPedidoV').textContent=montarV({vbase:'p:xbacon',vchips:['Fumaça subindo'],dur:6,formato:'9:16'},'brasa');
+syncCtrl();rLista();rInteg();route();
+}
+</script>
+</body>
+</html>

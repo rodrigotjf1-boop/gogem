@@ -1,8 +1,8 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/util/moeda.dart';
 import '../../../data/catalog/aparencia.dart';
+import '../comum/midia_do_carrossel.dart';
 import '../comum/produto_arte.dart';
 import '../kiosk_template.dart';
 import 'neon_comum.dart';
@@ -25,7 +25,8 @@ class NeonDescanso extends StatefulWidget {
   State<NeonDescanso> createState() => _NeonDescansoState();
 }
 
-class _NeonDescansoState extends State<NeonDescanso> with TickerProviderStateMixin {
+class _NeonDescansoState extends State<NeonDescanso>
+    with TickerProviderStateMixin, CarrosselComVideo<NeonDescanso> {
   /// Um relógio só para as seis faixas: 390 s = 15 voltas de 26 s (esquerda) e 13 de 30 s
   /// (direita).
   late final AnimationController _faixas;
@@ -37,7 +38,6 @@ class _NeonDescansoState extends State<NeonDescanso> with TickerProviderStateMix
   late final Animation<double> _opacidadeLetreiro;
   late final Animation<double> _giro2;
 
-  Timer? _troca;
   int _midia = 0;
 
   @override
@@ -78,7 +78,9 @@ class _NeonDescansoState extends State<NeonDescanso> with TickerProviderStateMix
       _ponto.duration = m.d(1000);
     }
     _loops();
-    if (old.p.midias.length != widget.p.midias.length || old.p.intervaloSeg != widget.p.intervaloSeg) {
+    if (old.p.midias.length != widget.p.midias.length ||
+        old.p.intervaloSeg != widget.p.intervaloSeg ||
+        old.p.mov.video != widget.p.mov.video) {
       _agendarTroca();
     }
   }
@@ -106,20 +108,23 @@ class _NeonDescansoState extends State<NeonDescanso> with TickerProviderStateMix
     liga(_ponto, pulsa);
   }
 
-  /// Mídias da loja trocando a cada `intervaloSeg` (como o carrossel padrão).
-  void _agendarTroca() {
-    _troca?.cancel();
-    _troca = null;
-    if (widget.p.midias.length > 1) {
-      _troca = Timer.periodic(Duration(seconds: math.max(2, widget.p.intervaloSeg)), (_) {
-        if (mounted) setState(() => _midia = (_midia + 1) % widget.p.midias.length);
-      });
-    }
-  }
+  /// Mídias da loja: foto a cada `intervaloSeg` (como o carrossel padrão), vídeo até o fim.
+  void _agendarTroca() => agendarVez();
+
+  @override
+  int get totalDeMidias => widget.p.midias.length;
+  @override
+  int get intervaloDasFotos => widget.p.intervaloSeg;
+  @override
+  DescansoMidia? get midiaDaVez => _midiaAtual;
+  @override
+  bool get tocaVideoNoCarrossel => widget.p.mov.video;
+  @override
+  void proximaMidia() => setState(() => _midia = (_midia + 1) % widget.p.midias.length);
 
   @override
   void dispose() {
-    _troca?.cancel();
+    pararVez();
     _faixas.dispose();
     _anel1.dispose();
     _anel2.dispose();
@@ -250,7 +255,15 @@ class _NeonDescansoState extends State<NeonDescanso> with TickerProviderStateMix
               mov: mov,
               child: AnimatedSwitcher(
                 duration: Duration(milliseconds: mov.anima ? 600 : 0),
-                child: _Produto(key: ValueKey(url ?? '-'), url: url),
+                child: midia != null && midia.ehVideo
+                    ? _ProdutoEmVideo(
+                        key: ValueKey('${midia.url}|${midia.video}|$_midia'),
+                        midia: midia,
+                        tocaVideo: mov.video,
+                        repetir: p.midias.length < 2,
+                        vez: chamadasDaVez,
+                      )
+                    : _Produto(key: ValueKey(url ?? '-'), url: url),
               ),
             ),
           ),
@@ -566,6 +579,43 @@ class _Produto extends StatelessWidget {
         width: 580,
         height: 580,
         child: ClipOval(child: ProdutoArte(url: url, tokens: _t)),
+      ),
+    );
+  }
+}
+
+/// O vídeo da loja no lugar do produto (G3): no mesmo círculo de 580 da foto, com a capa por
+/// baixo enquanto carrega, no totem fraco e com o vídeo que falhou.
+class _ProdutoEmVideo extends StatelessWidget {
+  const _ProdutoEmVideo({
+    super.key,
+    required this.midia,
+    required this.tocaVideo,
+    required this.repetir,
+    required this.vez,
+  });
+  final DescansoMidia midia;
+  final bool tocaVideo;
+  final bool repetir;
+  final ChamadasDoVideo vez;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SizedBox(
+        width: 580,
+        height: 580,
+        child: ClipOval(
+          child: MidiaDoCarrossel(
+            midia: midia,
+            tocaVideo: tocaVideo,
+            repetir: repetir,
+            aoComecar: vez.aoComecar,
+            aoTerminar: vez.aoTerminar,
+            aoFalhar: vez.aoFalhar,
+            capa: ProdutoArte(url: midia.url, tokens: _t),
+          ),
+        ),
       ),
     );
   }

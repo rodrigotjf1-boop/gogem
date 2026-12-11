@@ -18,6 +18,7 @@ import CardapiosPage from '@/routes/cardapios';
 import ConfiguracoesPage from '@/routes/configuracoes';
 import IntegracoesPage from '@/routes/integracoes';
 import VoltaDoRegemPage from '@/routes/integracoes-regem-volta';
+import VoltaDoGraphPage from '@/routes/integracoes-graph-volta';
 import OpenDeliveryPage from '@/routes/open-delivery';
 import PublicarPage from '@/routes/publicar';
 import RelatoriosPage from '@/routes/relatorios';
@@ -76,6 +77,11 @@ export default function App() {
               <Route
                 path="/integracoes/regem/volta"
                 element={<VoltaDoRegemPage />}
+              />
+              {/* A volta do "Ligar o DMS Graph" (Criar com IA do carrossel, G1). */}
+              <Route
+                path="/integracoes/graph/volta"
+                element={<VoltaDoGraphPage />}
               />
               <Route path="/open-delivery" element={<OpenDeliveryPage />} />
               {/* Rota antiga: redireciona para a área de Integrações. */}

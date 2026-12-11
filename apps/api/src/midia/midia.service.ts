@@ -1,6 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -89,5 +94,35 @@ export class MidiaService {
       }),
     );
     return `${this.publicBase}/storage/v1/object/public/${this.bucket}/${key}`;
+  }
+
+  /**
+   * Apaga um objeto pela chave (ex.: a criação com IA descartada ou vencida, que não está no
+   * carrossel). Sem armazenamento configurado, não há o que apagar.
+   */
+  async apagar(key: string): Promise<void> {
+    if (!this.s3 || !this.bucket) return;
+    await this.s3.send(
+      new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+  }
+
+  /**
+   * Lê de volta um objeto guardado (ex.: o vídeo da loja que volta ao DMS Graph para tirar a capa).
+   * Passou de `maxBytes`: null, sem ler o corpo inteiro. Sem armazenamento configurado, lança.
+   */
+  async ler(key: string, maxBytes: number): Promise<Buffer | null> {
+    if (!this.s3 || !this.bucket) {
+      throw new BadRequestException('Storage de mídia não configurado.');
+    }
+    const r = await this.s3.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    if ((r.ContentLength ?? 0) > maxBytes || !r.Body) {
+      (r.Body as { destroy?: () => void } | undefined)?.destroy?.();
+      return null;
+    }
+    const bytes = Buffer.from(await r.Body.transformToByteArray());
+    return bytes.length > maxBytes ? null : bytes;
   }
 }
