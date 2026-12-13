@@ -49,6 +49,23 @@ Ao terminar, baixe o artifact **`gogem-play-aab`** → `app-release.aab`.
    **segurança de dados** (o app coleta? nome/CPF do pedido — declarar), e uma
    **URL de política de privacidade**.
 
+## 5) Produção (13/12/2026 em diante)
+
+O que a revisão do Google confere, e onde está cada peça — detalhe em `docs/play-store-listing.md`:
+
+1. **Conteúdo do app**: política de privacidade (URL), anúncios, ID de publicidade, recursos financeiros, segurança dos
+   dados, classificação de conteúdo (o dono aceita os termos da IARC), público-alvo, apps governamentais, saúde e
+   **acesso ao app** (o código fixo do revisor — `PLAY_REVISAO_TOTEM` na API e o totem `Revisão Google Play` na loja de
+   demonstração).
+2. **A política dentro do app** (ERR-058): o link "Política de privacidade" no pareamento e na tela "Seus dados" de
+   todos os modelos abre `/privacidade` (resumo + QR da página completa). Mudou a coleta → muda o texto de
+   `lib/features/privacidade/politica_privacidade.dart`, a página do site e a declaração do console juntos.
+3. **Sem `REQUEST_INSTALL_PACKAGES`** no `.aab` (o workflow tira e o portão confere).
+4. **Página da loja**: textos, ícone 512, recurso gráfico 1024×500 e capturas do app de verdade.
+5. **Versão**: Produção → Criar versão → enviar o `.aab` (o envio de arquivo acima de 10 MB é do dono) → notas da
+   versão → Revisar → Enviar para revisão (o dono envia). O mesmo `.aab` vai também para o teste interno, para a
+   declaração da permissão antiga sair.
+
 ## ⚠️ Migração dos totens que já têm o APK sideloaded
 O app do Play é assinado por outra chave (Play App Signing) → **não atualiza por
 cima** do APK sideloaded (assinatura diferente). Em cada totem que já tem a

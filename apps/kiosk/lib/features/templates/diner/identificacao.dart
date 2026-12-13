@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../data/catalog/aparencia.dart';
 import '../../../data/catalog/catalog_sync.dart';
+import '../../privacidade/link_privacidade.dart';
 import '../comum/catalogo_dados.dart';
 import '../comum/teclados.dart';
 import '../escala.dart';
@@ -206,7 +207,12 @@ class _DinerIdentificacaoState extends ConsumerState<DinerIdentificacao> {
             ),
           ]),
         ),
-      SizedBox(height: context.dz(26)),
+      SizedBox(height: context.dz(8)),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: LinkPrivacidade(onTap: p.onPrivacidade, cor: _t.muted, tamanho: context.dz(26)),
+      ),
+      SizedBox(height: context.dz(10)),
       CampoCpf(cpf: p.cpf, completo: p.completo, valido: p.valido, tokens: _t, mov: mov),
       SizedBox(height: context.dz(18)),
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [

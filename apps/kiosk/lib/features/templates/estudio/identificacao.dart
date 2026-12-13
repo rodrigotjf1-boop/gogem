@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../privacidade/link_privacidade.dart';
 import '../comum/teclados.dart';
 import '../escala.dart';
 import '../kiosk_template.dart';
@@ -151,7 +152,12 @@ class _EstudioIdentificacaoState extends State<EstudioIdentificacao> {
                   ),
                 ]),
               ),
-            SizedBox(height: 26 * k),
+            SizedBox(height: 8 * k),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: LinkPrivacidade(onTap: p.onPrivacidade, cor: _t.muted, tamanho: 26 * k),
+            ),
+            SizedBox(height: 10 * k),
             CampoCpf(cpf: p.cpf, completo: p.completo, valido: p.valido, tokens: _t, mov: p.mov),
             SizedBox(height: 18 * k),
             _MensagemCpf(completo: p.completo, valido: p.valido),

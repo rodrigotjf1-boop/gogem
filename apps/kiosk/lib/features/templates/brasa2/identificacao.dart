@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../privacidade/link_privacidade.dart';
 import '../comum/teclados.dart';
 import '../escala.dart';
 import '../kiosk_template.dart';
@@ -125,6 +126,10 @@ class _Brasa2IdentificacaoState extends State<Brasa2Identificacao> {
               ),
               child: Text(aviso, style: brasaTexto(context, 30, peso: FontWeight.w800, cor: _t.accent, altura: 1.35)),
             ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: LinkPrivacidade(onTap: p.onPrivacidade, cor: _t.muted, tamanho: context.dz(26)),
+          ),
           CampoCpf(cpf: p.cpf, completo: p.completo, valido: p.valido, tokens: _t, mov: mov),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             if (p.completo && p.valido) ...[

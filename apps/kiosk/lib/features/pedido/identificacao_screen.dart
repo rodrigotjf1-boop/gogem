@@ -10,6 +10,7 @@ import '../../domain/fiscal/fiscal_loja.dart';
 import '../../domain/order/cart.dart';
 import '../../widgets/numpad.dart';
 import '../gogen/gogen_identificacao.dart';
+import '../privacidade/link_privacidade.dart';
 import '../templates/kiosk_template.dart';
 import '../templates/providers.dart';
 
@@ -63,6 +64,9 @@ class _IdentificacaoScreenState extends ConsumerState<IdentificacaoScreen> {
         if (_cpf.isNotEmpty) _cpf = _cpf.substring(0, _cpf.length - 1);
       });
 
+  /// Abre a política por cima: ao voltar, o nome e o CPF digitados continuam aqui.
+  void _privacidade() => context.push('/privacidade');
+
   /// Texto do aviso quando o CPF é obrigatório nesta compra; `null` quando é opcional.
   String? _avisoCpfObrigatorio() {
     final fiscal = ref.watch(fiscalProvider).valueOrNull ?? FiscalLoja.semFiscal;
@@ -88,6 +92,7 @@ class _IdentificacaoScreenState extends ConsumerState<IdentificacaoScreen> {
         onPular: _pular,
         onConfirmar: _completo && _valido ? _confirmar : () {},
         onVoltar: () => context.go('/carrinho'),
+        onPrivacidade: _privacidade,
         avisoCpfObrigatorio: aviso,
       );
     }
@@ -103,6 +108,7 @@ class _IdentificacaoScreenState extends ConsumerState<IdentificacaoScreen> {
         onPular: _pular,
         onConfirmar: _completo && _valido ? _confirmar : () {},
         onVoltar: () => context.go('/carrinho'),
+        onPrivacidade: _privacidade,
         avisoCpfObrigatorio: aviso,
         mov: ref.watch(movimentoProvider),
       ));
@@ -118,7 +124,8 @@ class _IdentificacaoScreenState extends ConsumerState<IdentificacaoScreen> {
                 icon: const Icon(Icons.arrow_back, color: GogemColors.ink, size: 32),
               ),
               const SizedBox(width: 8),
-              Text('SEUS DADOS', style: t.headlineMedium),
+              Expanded(child: Text('SEUS DADOS', style: t.headlineMedium)),
+              LinkPrivacidade(onTap: _privacidade, cor: GogemColors.inkDim),
             ]),
           ),
           const SizedBox(height: 16),

@@ -474,6 +474,7 @@ void main() {
           onPular: () => eventos.add('pular'),
           onConfirmar: () => eventos.add('confirmar:$cpf'),
           onVoltar: () => eventos.add('voltar'),
+          onPrivacidade: () => eventos.add('privacidade'),
         ));
       }));
     }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../privacidade/link_privacidade.dart';
 import '../comum/teclados.dart';
 import '../escala.dart';
 import '../kiosk_template.dart';
@@ -179,7 +180,12 @@ class _EtapaCpf extends StatelessWidget {
             icone: Icons.info_outline_rounded,
             child: Text(aviso, style: context.vTexto(28, peso: FontWeight.w800, cor: t.text, altura: 1.35)),
           ),
-        SizedBox(height: context.dz(26)),
+        SizedBox(height: context.dz(8)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: LinkPrivacidade(onTap: p.onPrivacidade, cor: t.muted, tamanho: context.dz(26)),
+        ),
+        SizedBox(height: context.dz(10)),
         CampoCpf(cpf: p.cpf, completo: p.completo, valido: p.valido, tokens: t, mov: p.mov),
         SizedBox(height: context.dz(18)),
         Text(msg,

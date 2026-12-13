@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/pareamento/device_token.dart';
 import '../../core/theme/gogem_theme.dart';
 import '../../data/api/gogem_api.dart';
+import '../privacidade/link_privacidade.dart';
 
 /// Tela de pareamento do totem (1º boot). O operador cadastra o totem no painel
 /// (Frota) e digita aqui o código de 6 dígitos → o app recebe e guarda o token
@@ -110,6 +111,13 @@ class _PareamentoScreenState extends ConsumerState<PareamentoScreen> {
                           height: 24,
                           child: CircularProgressIndicator(strokeWidth: 2))
                       : const Text('PAREAR', style: TextStyle(fontSize: 20)),
+                ),
+                const SizedBox(height: 16),
+                // A política tem de estar dentro do app já na entrada (Google Play, ERR-058);
+                // o portão do roteador deixa abrir /privacidade antes de parear.
+                LinkPrivacidade(
+                  onTap: () => context.push('/privacidade'),
+                  cor: GogemColors.inkDim,
                 ),
               ]),
             ),

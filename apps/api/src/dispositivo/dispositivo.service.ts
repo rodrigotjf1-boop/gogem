@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { randomBytes, randomInt } from 'node:crypto';
@@ -15,6 +16,11 @@ import {
   normalizarEnderecoServidor,
 } from './endereco-servidor';
 import { HeartbeatDto } from './dto/heartbeat.dto';
+import {
+  NOME_DO_TOTEM_DE_REVISAO,
+  ehCodigoDeRevisao,
+  lerRevisaoDaPlay,
+} from './revisao-da-play';
 
 /** Validade do código de pareamento (uso único). */
 const CODIGO_TTL_MS = 15 * 60 * 1000; // 15 min
@@ -60,11 +66,26 @@ export interface CodigoEmitido {
  */
 @Injectable()
 export class DispositivoService {
+  private readonly logger = new Logger(DispositivoService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Gera um código de pareamento de 6 dígitos (uso único). */
+  /** O código fixo do revisor da Google Play, quando ligado (ver revisao-da-play.ts). */
+  private revisaoDaPlay() {
+    return lerRevisaoDaPlay(process.env.PLAY_REVISAO_TOTEM);
+  }
+
+  /**
+   * Gera um código de pareamento de 6 dígitos (uso único). Nunca o do revisor da Play: ele
+   * venceria a busca e o totem da loja não parearia.
+   */
   private gerarCodigo(): string {
-    return String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const revisao = this.revisaoDaPlay();
+    let codigo: string;
+    do {
+      codigo = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    } while (ehCodigoDeRevisao(codigo, revisao));
+    return codigo;
   }
 
   /**
@@ -262,6 +283,11 @@ export class DispositivoService {
   }> {
     const falha = new BadRequestException('Código inválido ou expirado.');
 
+    const revisao = this.revisaoDaPlay();
+    if (revisao && ehCodigoDeRevisao(codigo, revisao)) {
+      return this.parearRevisaoDaPlay(revisao.dispositivoId, falha);
+    }
+
     return TenantContext.runAsSystem(async () => {
       const dispositivo = await this.prisma.dispositivo.findFirst({
         where: { codigoPareamento: codigo },
@@ -298,6 +324,56 @@ export class DispositivoService {
         apiBase: dispositivo.apiBase ?? null,
         caPem: dispositivo.caPem ?? null,
         modo: dispositivo.apiBase ? 'servidor' : 'nuvem',
+      };
+    });
+  }
+
+  /**
+   * O código fixo do revisor da Google Play (ver revisao-da-play.ts): pareia de novo SEMPRE
+   * o mesmo totem da loja de demonstração, com token novo. Só o totem chamado
+   * {@link NOME_DO_TOTEM_DE_REVISAO} e ativo; qualquer outro caso é o mesmo 400 genérico da
+   * porta (a variável com o id errado fica no log, nunca toma o totem de uma loja).
+   */
+  private async parearRevisaoDaPlay(
+    dispositivoId: string,
+    falha: BadRequestException,
+  ) {
+    return TenantContext.runAsSystem(async () => {
+      const dispositivo = await this.prisma.dispositivo.findFirst({
+        where: { id: dispositivoId },
+      });
+      if (
+        !dispositivo ||
+        !dispositivo.ativo ||
+        dispositivo.nome.trim() !== NOME_DO_TOTEM_DE_REVISAO
+      ) {
+        this.logger.warn(
+          `PLAY_REVISAO_TOTEM aponta para um totem que não é o da revisão (${dispositivoId}): recusado.`,
+        );
+        throw falha;
+      }
+
+      const token = randomBytes(32).toString('hex');
+      const r = await this.prisma.dispositivo.updateMany({
+        where: { id: dispositivo.id, ativo: true, nome: dispositivo.nome },
+        data: {
+          tokenHash: resumoDoTokenDoDispositivo(token),
+          pareado: true,
+          codigoPareamento: null,
+          codigoExpiraEm: null,
+        },
+      });
+      if (r.count !== 1) throw falha;
+      this.logger.log(
+        `Pareamento da revisão da Google Play: totem ${dispositivo.id}.`,
+      );
+
+      return {
+        token,
+        nome: dispositivo.nome,
+        apiBase: dispositivo.apiBase ?? null,
+        caPem: dispositivo.caPem ?? null,
+        modo: dispositivo.apiBase ? ('servidor' as const) : ('nuvem' as const),
       };
     });
   }
