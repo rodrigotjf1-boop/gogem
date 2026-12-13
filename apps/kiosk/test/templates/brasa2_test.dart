@@ -166,6 +166,7 @@ IdentificacaoProps _identificacao(
       onPular: onPular ?? () {},
       onConfirmar: onConfirmar ?? () {},
       onVoltar: onVoltar ?? () {},
+      onPrivacidade: () {},
       avisoCpfObrigatorio: aviso,
     );
 

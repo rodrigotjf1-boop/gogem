@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/util/cpf.dart';
 import '../../widgets/numpad.dart';
+import '../privacidade/link_privacidade.dart';
 import 'gogen_tokens.dart';
 
 /// Identificação (nome + CPF) no visual **GoGen**. VIEW PURA: recebe o
@@ -18,8 +19,12 @@ class GogenIdentificacaoView extends StatelessWidget {
     required this.onPular,
     required this.onConfirmar,
     required this.onVoltar,
+    required this.onPrivacidade,
     this.avisoCpfObrigatorio,
   });
+
+  /// Abre a política de privacidade (ERR-058).
+  final VoidCallback onPrivacidade;
 
   /// Texto do aviso quando a compra passa do limite de identificação da UF. Presente =
   /// CPF obrigatório: o "Pular" some de ação (a nota seria recusada depois de cobrar).
@@ -50,8 +55,11 @@ class GogenIdentificacaoView extends StatelessWidget {
                 icon: const Icon(Icons.arrow_back_rounded, color: GogenColors.ink, size: 30),
               ),
               const SizedBox(width: 4),
-              const Text('Seus dados',
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 26, color: GogenColors.ink)),
+              const Expanded(
+                child: Text('Seus dados',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 26, color: GogenColors.ink)),
+              ),
+              LinkPrivacidade(onTap: onPrivacidade, cor: GogenColors.ink2, tamanho: 16),
             ]),
           ),
           const SizedBox(height: 12),

@@ -203,6 +203,7 @@ class _IdHarnessState extends State<_IdHarness> {
         onPular: () => widget.eventos.add('pular:${nome.text}'),
         onConfirmar: completo && valido ? () => widget.eventos.add('confirmar:$cpf:${nome.text}') : () {},
         onVoltar: () => widget.eventos.add('voltar'),
+        onPrivacidade: () => widget.eventos.add('privacidade'),
         avisoCpfObrigatorio: widget.aviso,
       ),
     );

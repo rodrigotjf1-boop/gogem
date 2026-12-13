@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../privacidade/link_privacidade.dart';
 import '../comum/teclados.dart' show CampoCpf;
 import '../escala.dart';
 import '../kiosk_template.dart';
@@ -170,7 +171,12 @@ class _NeonIdentificacaoViewState extends State<NeonIdentificacaoView> {
               ),
             ]),
           ),
-        SizedBox(height: context.dz(26)),
+        SizedBox(height: context.dz(8)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: LinkPrivacidade(onTap: p.onPrivacidade, cor: _t.muted, tamanho: context.dz(26)),
+        ),
+        SizedBox(height: context.dz(10)),
         CampoCpf(
           cpf: p.cpf,
           completo: p.completo,

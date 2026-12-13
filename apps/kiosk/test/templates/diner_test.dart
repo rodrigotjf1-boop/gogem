@@ -427,6 +427,7 @@ void main() {
           onPular: () => chamou?.add('pular'),
           onConfirmar: () => chamou?.add('confirmar'),
           onVoltar: () => chamou?.add('voltar'),
+          onPrivacidade: () => chamou?.add('privacidade'),
           avisoCpfObrigatorio: aviso,
         );
 

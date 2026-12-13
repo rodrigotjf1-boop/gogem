@@ -187,6 +187,7 @@ class _IdentificacaoState extends State<_Identificacao> {
       onPular: () => widget.log.add('pular:${_nome.text}'),
       onConfirmar: completo && valido ? () => widget.log.add('confirmar:$_cpf:${_nome.text}') : () {},
       onVoltar: () => widget.log.add('voltar'),
+      onPrivacidade: () => widget.log.add('privacidade'),
       avisoCpfObrigatorio: widget.aviso,
     ));
   }

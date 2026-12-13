@@ -167,9 +167,14 @@ class IdentificacaoProps {
     required this.onPular,
     required this.onConfirmar,
     required this.onVoltar,
+    required this.onPrivacidade,
     this.avisoCpfObrigatorio,
     this.mov = Movimento.parado,
   });
+
+  /// Abre a política de privacidade (`/privacidade`). TODO modelo mostra o link na etapa
+  /// do CPF — é onde o cliente informa dado pessoal (Google Play, ERR-058; V20).
+  final VoidCallback onPrivacidade;
 
   /// Não-nulo: esta compra PRECISA do CPF (limite da UF) — "Pular" fica desabilitado.
   final String? avisoCpfObrigatorio;
