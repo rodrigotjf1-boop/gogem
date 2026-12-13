@@ -35,10 +35,20 @@ precisa ser pareado com a loja (código gerado no painel do GoGeM) para funciona
   telefone. ✅ salvo em 13/12.
 - **Política de privacidade (URL)**: `https://gogem.com.br/privacidade/` ✅ salvo em 13/12. A página mora no repositório
   `dms-sites` (`sites/gogem/src/pages/privacidade.astro`); tem a seção `#exclusao`, que a declaração de exclusão de
-  dados aponta.
-- **Gráficos**: ícone 512×512 (PNG 32 bits), recurso gráfico 1024×500 (sem transparência) e pelo menos 2 capturas de
-  tela de telefone — **do app de verdade** (a Play recusa arte que não mostra o app). Os protótipos de
-  `docs/templates/mockups/` NÃO servem: são do protótipo HTML e mostram o que o app não faz (ver o README de lá).
+  dados aponta. **O site não sobe sozinho com o merge**: vai ao ar pelo **Implantar** do serviço do GoGeM no projeto
+  `landings` do EasyPanel (`deploy/NOVA-LANDING.md` do `dms-sites`, passo 5). Conferir depois:
+  `curl -s https://gogem.com.br/privacidade/ | grep -c 'id="exclusao"'` → 1. Sem isso, o link da exclusão aponta para
+  uma seção que não existe — não enviar à revisão antes.
+- **Gráficos** ✅ na ficha desde 23–24/11: ícone `gogem-icone.png` (512×512), recurso gráfico `gogem-destaque.png`
+  (1024×500) e 3 capturas de telefone **do app de verdade** no totem (9:16, 685×1217). A Play recusa arte que não mostra
+  o app: os protótipos de `docs/templates/mockups/` NÃO servem (são do protótipo HTML e mostram o que o app não faz —
+  ver o README de lá). Para o selo de promoção a Play pede 4 capturas com 1.080 px ou mais de lado — opcional.
+- **Textos** ✅ salvos em 13/12 (rascunho da página, nome trocado de "Gogem" para "GoGeM").
+- **Declaração de recursos de IA** (etapa "Avaliação" da página): pergunta se alguma imagem da ficha foi criada ou
+  editada com IA. Ícone e capturas não foram; o recurso gráfico `gogem-destaque.png` (23/11) é o dono quem sabe. Com a
+  resposta, **Salvar** (não "Salvar como rascunho") deixa a página pronta para o envio.
+- **Produção direta**: a conta é de organização, então o painel não exige o teste fechado com 12 testadores antes da
+  produção (exigência só das contas pessoais).
 
 ## 2) Segurança dos dados — respostas (✅ rascunho salvo em 13/12; envia depois do Público-alvo)
 
@@ -107,6 +117,9 @@ também passam por revisão — melhor manter).
   (`tools:node="remove"`) e um portão reprova o `.aab` que ainda a tenha. A Play só aceita essa permissão para quem
   instala outros apps como função principal, e proíbe o app de se atualizar por fora dela — no pacote da Play a
   atualização é a da loja (`in_app_update`, `GOGEM_SELF_UPDATE=false`).
+- Conferido no `.aab` 0.6.11+42 (13/12): o app pede só `INTERNET`, `ACCESS_NETWORK_STATE` e `WAKE_LOCK`. O
+  `android.permission.DUMP` que o `grep` acha no manifesto é a proteção do receptor `ProfileInstallReceiver` do AndroidX
+  (vem em todo app), não um pedido do app.
 - O APK de instalação direta (`build-apk.yml`) continua com ela: é por onde o atualizador próprio instala nos totens
   que não vêm da Play.
 - Enquanto um `.aab` antigo (com a permissão) estiver numa trilha ativa (teste interno), o console pede a declaração
