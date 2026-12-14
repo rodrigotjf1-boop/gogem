@@ -1,15 +1,33 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gogem_escpos/escpos.dart';
+import '../core/pareamento/device_token.dart';
 import 'usb_transport.dart';
 import 'winspool_printer.dart';
 
 /// Seleção do transporte USB/fake (Android/bancada):
 /// --dart-define=GOGEM_PRINTER=usb|fake  (default: fake para dev/bancada).
+///
+/// O aparelho da revisão da Google Play (pareado pelo código do revisor) usa SEMPRE o
+/// simulado: o celular do revisor não tem a impressora do totem, e com a USB o portão
+/// deixaria a tela de descanso "fora de operação" — o app não abriria o cardápio
+/// (ERR-059). Só o pareamento do revisor liga a marca; o totem da loja segue na USB.
 final printerTransportProvider = Provider<PrinterTransport>((ref) {
   const modo = String.fromEnvironment('GOGEM_PRINTER', defaultValue: 'fake');
-  return modo == 'usb' ? UsbChannelTransport() : FakeTransport();
+  return transporteDaImpressora(
+    modo: modo,
+    demonstracao: ref.watch(deviceTokenProvider.select((s) => s.demonstracao)),
+  );
 });
+
+/// A escolha do transporte, sem o `--dart-define` (o teste passa o modo do build).
+@visibleForTesting
+PrinterTransport transporteDaImpressora(
+    {required String modo, required bool demonstracao}) {
+  if (demonstracao) return FakeTransport();
+  return modo == 'usb' ? UsbChannelTransport() : FakeTransport();
+}
 
 /// Driver por provisionamento (--dart-define=GOGEM_PRINTER):
 ///  - `winspool` (Windows/F13): fila do Windows RAW; nome em GOGEM_PRINTER_NAME;

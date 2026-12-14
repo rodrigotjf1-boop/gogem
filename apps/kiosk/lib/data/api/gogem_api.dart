@@ -74,7 +74,8 @@ const prazoVendaTotem = Duration(seconds: 45);
 /// AppConfig (ponte de dev/staging). O backend aceita os dois (JwtOrDeviceGuard).
 /// Resposta do pareamento: a credencial e o DESTINO deste totem.
 class PareamentoResultado {
-  const PareamentoResultado({required this.token, this.apiBase, this.caPem});
+  const PareamentoResultado(
+      {required this.token, this.apiBase, this.caPem, this.demonstracao = false});
   final String token;
 
   /// Endereço do servidor da loja. `null` = nuvem (padrão de quem não tem servidor).
@@ -83,6 +84,11 @@ class PareamentoResultado {
   /// Certificado PÚBLICO da autoridade do servidor da loja (K2). Sem ele o Android
   /// recusa o HTTPS do servidor local, que usa certificado próprio.
   final String? caPem;
+
+  /// Aparelho da revisão da Google Play (ERR-059): só o pareamento pelo código do
+  /// revisor devolve `true`. Liga a impressora simulada e não fixa a tela — o celular do
+  /// revisor não tem a impressora do totem. Qualquer outro valor que chegar é `false`.
+  final bool demonstracao;
 }
 
 class GogemApi {
@@ -130,6 +136,8 @@ class GogemApi {
           token: token,
           apiBase: (base == null || base.isEmpty) ? null : base,
           caPem: (ca == null || ca.isEmpty) ? null : ca,
+          // Só o booleano `true` liga: texto, número ou ausente = totem de loja.
+          demonstracao: b['demonstracao'] == true,
         );
       }
       throw GogemApiException(200, 'resposta de pareamento sem token');

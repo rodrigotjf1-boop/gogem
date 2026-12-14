@@ -277,6 +277,8 @@ describe('DispositivoService.parear', () => {
 
     expect(res.nome).toBe('Totem entrada');
     expect(res.token).toMatch(/^[0-9a-f]{64}$/);
+    // Totem de loja: impressora USB e tela fixada (ERR-059 — só o revisor é demonstração).
+    expect(res.demonstracao).toBe(false);
 
     const upd = prisma.dispositivo.updateMany.mock.calls[0][0];
     // O banco recebe só o resumo; o token sai uma vez, na resposta ao totem.
