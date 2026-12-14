@@ -14,10 +14,6 @@ import 'data/update/updater.dart';
 import 'domain/order/venda_sync.dart';
 import 'features/templates/kiosk_template.dart';
 
-/// Modo quiosque (fixa a tela no Android). Ligado por padrão; nos builds de
-/// TESTE (celular) sai com `--dart-define=GOGEM_KIOSK_LOCK=false`.
-const _kioskLock = bool.fromEnvironment('GOGEM_KIOSK_LOCK', defaultValue: true);
-
 class GogemKioskApp extends ConsumerStatefulWidget {
   const GogemKioskApp({super.key, this.iniciarSync = true});
   /// Desligável em testes de widget (evita rede/banco reais).
@@ -48,15 +44,27 @@ class _GogemKioskAppState extends ConsumerState<GogemKioskApp> {
         // Atualização ao ligar: só depois de o token carregar (a consulta saía
         // sem ele e voltava 401 — ERR-050) e só se o totem está pareado.
         tokenCarregado.then((_) {
-          if (!mounted || !ref.read(deviceTokenProvider).pareado) return;
+          if (!mounted) return;
+          final pareamento = ref.read(deviceTokenProvider);
+          // Modo quiosque (best-effort): fixa a tela só no totem pareado com uma loja —
+          // nunca no aparelho da revisão da Google Play (ERR-059). Desligável no build
+          // de TESTE (celular): --dart-define=GOGEM_KIOSK_LOCK=false.
+          if (deveFixarATela(
+              travaLigada: travaDeQuiosqueLigada,
+              pareado: pareamento.pareado,
+              demonstracao: pareamento.demonstracao)) {
+            KioskService.entrar();
+          }
+          if (!pareamento.pareado) return;
           ref.read(updaterProvider).verificarObrigatorio(
               ocioso: () =>
                   router.routerDelegate.currentConfiguration.uri.path ==
                   '/descanso');
-        }, onError: (Object e) => debugPrint('[updater] sem token: $e'));
-        // Modo quiosque: fixa a tela (best-effort; silencioso sem Device Owner).
-        // Desligável p/ build de TESTE (celular): --dart-define=GOGEM_KIOSK_LOCK=false.
-        if (_kioskLock) KioskService.entrar();
+        }, onError: (Object e) {
+          debugPrint('[updater] sem token: $e');
+          // Sem ler o pareamento, fica como sempre foi: o totem da loja não destrava.
+          if (travaDeQuiosqueLigada) KioskService.entrar();
+        });
       });
     }
   }

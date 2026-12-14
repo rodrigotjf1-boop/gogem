@@ -10,6 +10,23 @@ import 'package:flutter/services.dart';
 ///
 /// Tudo é best-effort: em plataformas sem o canal (testes/desktop) as chamadas
 /// falham silenciosamente e não quebram o app.
+
+/// Trava de quiosque do build. Produção = true; o APK de TESTE (celular) sai com
+/// `--dart-define=GOGEM_KIOSK_LOCK=false`.
+const travaDeQuiosqueLigada =
+    bool.fromEnvironment('GOGEM_KIOSK_LOCK', defaultValue: true);
+
+/// A tela fica presa no app só no totem PAREADO com uma loja. Sem pareamento a tela é a
+/// de configurar o aparelho (é a equipe que está nela), e o aparelho da revisão da Google
+/// Play (`demonstracao`) nunca fixa: num celular sem Device Owner o Android prenderia o
+/// revisor no app que ele acabou de instalar (ERR-059).
+bool deveFixarATela({
+  required bool travaLigada,
+  required bool pareado,
+  required bool demonstracao,
+}) =>
+    travaLigada && pareado && !demonstracao;
+
 class KioskService {
   static const MethodChannel _canal = MethodChannel('gogem/kiosk');
 

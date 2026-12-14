@@ -273,6 +273,10 @@ export class DispositivoService {
    * totem para o servidor da loja exigia gerar e instalar um APK novo, por loja. Agora o
    * aparelho pergunta ao parear: `apiBase` preenchido = fala com o servidor da loja;
    * vazio = nuvem, que é o comportamento de sempre para quem não tem servidor local.
+   *
+   * `demonstracao` (ERR-059): `true` só no pareamento pelo código do revisor da Google
+   * Play. O app usa a impressora simulada e não fixa a tela — o celular do revisor não
+   * tem a impressora do totem, e sem ela a tela de descanso não abre o cardápio.
    */
   async parear(codigo: string): Promise<{
     token: string;
@@ -280,6 +284,7 @@ export class DispositivoService {
     apiBase: string | null;
     caPem: string | null;
     modo: 'servidor' | 'nuvem';
+    demonstracao: boolean;
   }> {
     const falha = new BadRequestException('Código inválido ou expirado.');
 
@@ -324,6 +329,7 @@ export class DispositivoService {
         apiBase: dispositivo.apiBase ?? null,
         caPem: dispositivo.caPem ?? null,
         modo: dispositivo.apiBase ? 'servidor' : 'nuvem',
+        demonstracao: false,
       };
     });
   }
@@ -374,6 +380,7 @@ export class DispositivoService {
         apiBase: dispositivo.apiBase ?? null,
         caPem: dispositivo.caPem ?? null,
         modo: dispositivo.apiBase ? ('servidor' as const) : ('nuvem' as const),
+        demonstracao: true,
       };
     });
   }

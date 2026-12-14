@@ -107,6 +107,9 @@ describe('DispositivoService.parear com o código do revisor', () => {
     expect(res.nome).toBe(NOME_DO_TOTEM_DE_REVISAO);
     expect(res.modo).toBe('nuvem');
     expect(res.token).toMatch(/^[0-9a-f]{64}$/);
+    // ERR-059: o celular do revisor não tem a impressora do totem — o app só abre o
+    // cardápio com a impressora simulada, que esta marca liga.
+    expect(res.demonstracao).toBe(true);
     // Procura pelo id da variável, nunca pelo código.
     expect(prisma.dispositivo.findFirst.mock.calls[0][0]).toEqual({
       where: { id: ID },

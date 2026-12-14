@@ -92,7 +92,13 @@ O totem só funciona pareado, e o código normal vale 15 min e uma vez. Para a r
 2. Na Frota dessa loja, um totem chamado exatamente **`Revisão Google Play`** (o nome é a trava: o código não toma
    nenhum outro totem).
 3. Na API (EasyPanel), a variável `PLAY_REVISAO_TOTEM=<6 dígitos>:<id do totem>`. Sem a variável, o código é desligado.
-4. No Play Console, as instruções (em inglês), com o código de 6 dígitos:
+4. **Modo demonstração (ERR-059, desde a 0.6.12+43):** o celular do revisor não tem a impressora USB do totem, e sem
+   ela o totem fica "fora de operação". Por isso o pareamento pelo código da revisão (e só ele) responde
+   `demonstracao: true`, e o app, nesse aparelho, usa a impressora simulada e **não fixa a tela** (sem Device Owner o
+   Android pediria a fixação de tela ao revisor). O totem da loja pareado pelo código normal recebe
+   `demonstracao: false` e segue igual: impressora de verdade, tela fixada. Um pareamento normal depois apaga a marca.
+   O `.aab` 0.6.11+42 **não** serve para a revisão — fica bloqueado no celular.
+5. No Play Console, as instruções (em inglês), com o código de 6 dígitos:
 
 ```text
 The GoGeM app is a self-service kiosk for restaurants. It only works after the
@@ -103,6 +109,8 @@ kiosk is paired with a store. To review it:
    bag and continue. On "Seus dados" (your details) name and tax ID (CPF) are
    optional: tap "Pular" (skip).
 4. Choose "Dinheiro" (pay at the counter). No real payment is made.
+The review code opens the app in demonstration mode: the receipt printer is
+simulated (a phone has no kiosk printer) and the screen is not pinned.
 The privacy policy is available inside the app on the pairing screen and on the
 "Seus dados" screen ("Política de privacidade").
 Pairing code: <CÓDIGO>
