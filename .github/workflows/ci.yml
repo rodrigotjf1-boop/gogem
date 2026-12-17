@@ -28,7 +28,7 @@ jobs:
       # versão antiga guardada no executor (boletim do Node de 21/10/2026, ERR-037).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Versão do Node
@@ -62,7 +62,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Versão do Node

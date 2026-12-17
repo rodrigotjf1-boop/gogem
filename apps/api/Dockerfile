@@ -6,10 +6,11 @@
 # Debian tem OpenSSL 3.0 e o Prisma funciona out-of-the-box (+ openssl explícito).
 #
 # Node na versão EXATA, na mesma variante (Debian bookworm): tag flutuante deixa o
-# construtor reaproveitar camada velha em cache. 24.22.1 = boletim do Node de
-# 21/10/2026 (Brotli CVE-2026-111497 e as autoridades da eMudhra); a linha 20 está
-# fora de suporte desde abril/2026 (ERR-037). Mesma versão no CI e no .nvmrc.
-FROM node:24.22.1-bookworm-slim AS base
+# construtor reaproveitar camada velha em cache. 24.24.0 = boletim do Node de
+# 07/12/2026 (e o de 10/11/2026, 24.22.3: HTTP/2, HTTP e TLS); antes, a 24.22.1 do
+# boletim de 21/10/2026. A linha 20 está fora de suporte desde abril/2026 (ERR-037).
+# Mesma versão no CI e no .nvmrc.
+FROM node:24.24.0-bookworm-slim AS base
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
@@ -29,7 +30,7 @@ RUN pnpm install --frozen-lockfile --filter @gogem/api... \
  && pnpm -F @gogem/api run build \
  && pnpm prune --prod
 
-FROM node:24.22.1-bookworm-slim AS runner
+FROM node:24.24.0-bookworm-slim AS runner
 # openssl também no runtime: o `prisma migrate deploy` do CMD roda aqui.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssl ca-certificates \
