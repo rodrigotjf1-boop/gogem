@@ -14,12 +14,18 @@ on:
       - 'pnpm-lock.yaml'
       - '.github/workflows/imagens.yml'
 
+# Só lê o repositório; o checkout não guarda a credencial (AG0, A27 — ver ci.yml).
+permissions:
+  contents: read
+
 jobs:
   imagens:
     name: Imagens Docker — build + versão do Node
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Imagem da API
         run: docker build -f apps/api/Dockerfile -t gogem-api:prova .

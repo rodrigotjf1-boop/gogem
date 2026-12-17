@@ -31,6 +31,11 @@ on:
           - producao
           - teste
 
+# Só lê o repositório; o checkout não guarda a credencial (AG0, A27 — ver ci.yml). As ações vêm presas pelo commit, na
+# mesma versão principal de antes: este build só roda à mão, e o CI dos PRs não o prova.
+permissions:
+  contents: read
+
 jobs:
   apk:
     name: Flutter build apk (release, universal)
@@ -39,28 +44,33 @@ jobs:
       run:
         working-directory: apps/kiosk
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Esconde o JWT dos logs (injetado no build via --dart-define). Depois do
       # checkout: o working-directory do job (apps/kiosk) já existe. Pulado
-      # quando vazio (produção pareia no 1º boot, sem JWT).
+      # quando vazio (produção pareia no 1º boot, sem JWT). O valor sai do
+      # evento pelo jq, nunca expandido no script: o que o passo mostra no log
+      # é o comando, não o JWT.
       - name: Mascarar segredo nos logs
         if: ${{ inputs.dev_jwt != '' }}
-        run: echo "::add-mask::${{ inputs.dev_jwt }}"
+        run: echo "::add-mask::$(jq -r '.inputs.dev_jwt' "$GITHUB_EVENT_PATH")"
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
 
       # A mesma versão exata do ci.yml (ERR-038): o APK sai com o SDK que o CI testou.
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: 3.47.7
 
+      # O pubspec.lock manda, como no ci.yml: o APK leva os pacotes que o CI testou (A29).
       - name: Pub get
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       # As pastas de plataforma não são versionadas (ver ci.yml): geramos o
       # scaffold Android on-demand. Não toca em lib/ nem em pubspec.
@@ -154,18 +164,23 @@ jobs:
 
       # Perfil → defines. producao = totem (maquininha/impressora/quiosque);
       # teste = celular (tudo fake, SEM travas de papel/tampa, quiosque OFF).
+      # As entradas chegam ao script por variável, nunca expandidas nele (A27: o zizmor confere).
       - name: Build APK universal (v7 + arm64 num arquivo só)
+        env:
+          PERFIL: ${{ inputs.perfil }}
+          API_URL: ${{ inputs.api_url }}
+          DEV_JWT: ${{ inputs.dev_jwt }}
         run: |
-          if [ "${{ inputs.perfil }}" = "teste" ]; then
+          if [ "$PERFIL" = "teste" ]; then
             PAY=fake; PRN=fake; KIOSK=false
           else
             PAY=mppoint; PRN=usb; KIOSK=true
           fi
-          echo "perfil=${{ inputs.perfil }} → PAY=$PAY PRN=$PRN KIOSK=$KIOSK"
+          echo "perfil=$PERFIL → PAY=$PAY PRN=$PRN KIOSK=$KIOSK"
           flutter build apk --release \
             --target-platform android-arm,android-arm64 \
-            --dart-define=GOGEM_API_URL=${{ inputs.api_url }} \
-            --dart-define=GOGEM_DEV_JWT=${{ inputs.dev_jwt }} \
+            --dart-define=GOGEM_API_URL="$API_URL" \
+            --dart-define=GOGEM_DEV_JWT="$DEV_JWT" \
             --dart-define=GOGEM_PRINTER=$PRN \
             --dart-define=GOGEM_PAYMENT_PROVIDER=$PAY \
             --dart-define=GOGEM_KIOSK_LOCK=$KIOSK
@@ -205,7 +220,7 @@ jobs:
           done
 
       - name: Publicar APK universal como artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gogem-totem-apk-${{ inputs.perfil }}
           path: apps/kiosk/build/app/outputs/flutter-apk/app-release.apk
