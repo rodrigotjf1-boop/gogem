@@ -1,14 +1,19 @@
 import 'reflect-metadata';
 import { RequestMethod, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { MidiaService } from './midia/midia.service';
+import { servirArquivos } from './midia/servir-arquivos';
 
 async function bootstrap(): Promise<void> {
   // `rawBody`: o corpo EXATO fica em `req.rawBody` — a assinatura dos avisos do Regem
   // (`POST /sync/regem/avisos/:id`) é conferida sobre ele, nunca sobre o JSON remontado.
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+  });
 
   // Atrás do proxy do EasyPanel (1 hop): confia no X-Forwarded-For para o
   // rate-limit enxergar o IP real do cliente (senão todos compartilham o IP do
@@ -24,6 +29,11 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix('api/v1', {
     exclude: [{ path: 'open-delivery/v1/(.*)', method: RequestMethod.ALL }],
   });
+
+  // Os arquivos na pasta da VPS (fotos, mídias do carrossel, pacotes do totem) em `/arquivos/...`,
+  // ANTES do helmet: os cabeçalhos deles são outros (a foto é usada pelo painel, em outro domínio).
+  const pastaDosArquivos = app.get(MidiaService).pastaDosArquivos();
+  if (pastaDosArquivos) servirArquivos(app, pastaDosArquivos);
 
   // Segurança básica de headers.
   app.use(helmet());

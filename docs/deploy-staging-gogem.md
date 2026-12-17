@@ -29,8 +29,13 @@ Criar os serviços nesta ordem (nomes exatos, facilita os templates):
 |---|---|---|
 | `gogem-db` | Postgres 16 | volume persistente; senha forte; NÃO expor porta pública |
 | `gogem-redis` | Redis 7 | sem exposição pública |
-| `gogem-media` | MinIO | volume; console interno; criar bucket `gogem` |
-| `gogem-api` | App (Git) | build do monorepo (ver §2); domínio `api-stg.gogem.com.br` com TLS |
+| `gogem-api` | App (Git) | build do monorepo (ver §2); domínio `api-stg.gogem.com.br` com TLS; **volume** em `/data/midia` (os arquivos — ver §3) |
+
+Os arquivos (fotos, mídias do carrossel, pacotes do totem) ficam numa pasta do próprio `gogem-api`, servida
+por ele em `https://<domínio da API>/arquivos/<chave>` — sem serviço à parte. A pasta TEM de ser um volume
+(EasyPanel → `gogem-api` → Montagens → Volume, caminho `/data/midia`): sem ele os arquivos sumiriam a cada
+implantação, e a API se recusa a usar a pasta em produção (o motivo vai ao log). O volume entra na cópia de
+segurança da VPS junto com o do `gogem-db`.
 
 Domínio: crie o subdomínio `api-stg` no DNS do domínio que você está registrando apontando para a VPS; o proxy do EasyPanel emite o certificado.
 
@@ -50,11 +55,20 @@ REDIS_URL=redis://gogem-redis:6379
 JWT_SECRET=<64+ chars aleatórios — gere com: openssl rand -hex 48>
 GOGEM_CHAVE_DOS_SEGREDOS=<32 bytes em base64 — gere com: openssl rand -base64 32; uma por ambiente>
 PORT=3000
-S3_ENDPOINT=http://gogem-media:9000
-S3_ACCESS_KEY=...  S3_SECRET_KEY=...  S3_BUCKET=gogem
+MIDIA_PASTA=/data/midia
+MIDIA_URL_PUBLICA=https://api-stg.gogem.com.br/arquivos
 NODE_ENV=production
 ```
-No EasyPanel os serviços do mesmo projeto se resolvem pelo nome (`gogem-db`, `gogem-redis`, `gogem-media`).
+No EasyPanel os serviços do mesmo projeto se resolvem pelo nome (`gogem-db`, `gogem-redis`).
+
+**Vindo do Supabase Storage** (como a produção até 12/2026): com `MIDIA_PASTA` e `MIDIA_URL_PUBLICA` no
+ambiente E as `S3_*` antigas ainda lá, a API, 3 minutos depois de subir, copia todos os arquivos do bucket
+para a pasta e SÓ ENTÃO troca, numa transação, o começo dos endereços gravados no banco (fotos de produto,
+categoria e opção, logo e mídias do descanso, criações com IA, pacotes do totem, cardápios publicados — a
+auditoria fica como estava). Faltou algum arquivo: nada é trocado e tenta de novo em 15 min. O resultado
+vai ao log (`MigracaoDaMidiaService`). Depois, clicar em **Publicar** no painel de cada loja (o totem só
+baixa o cardápio quando a versão muda) e, com o log "Tudo já está na pasta" numa subida seguinte, tirar as
+`S3_*` do ambiente. Só então o projeto no Supabase pode sair.
 
 ## 4. Lado Regem (bloqueia o import e a venda de volta)
 

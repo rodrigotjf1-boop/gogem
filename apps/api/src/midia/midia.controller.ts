@@ -32,7 +32,8 @@ const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /**
  * Upload de imagem (foto de produto, mídia). Gerente+ (JWT). O arquivo vai no
- * campo multipart `arquivo`. Retorna `{ url }` pública (Supabase Storage).
+ * campo multipart `arquivo`. Retorna `{ url }` pública (a pasta na VPS, em `/arquivos/...`, ou o S3
+ * de antes — ver `MidiaService`).
  */
 @ApiTags('midia')
 @ApiBearerAuth()
