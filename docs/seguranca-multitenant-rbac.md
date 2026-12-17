@@ -38,7 +38,7 @@ Papéis: `presidente > gerente > supervisao > execucao` (do DB, no JWT). O
 | Relatórios + cancelar pedido | gerente |
 | Auditoria (leitura) | **presidente** |
 | Point: `devices`/`journal` | gerente · cobrança/status/cancelar | device token |
-| Distribuição (Console DMS) | login org separado (OrgAuthGuard) |
+| Distribuição (Console DMS) | login org separado (OrgAuthGuard) + app autenticador obrigatório |
 | Totem (venda, telemetria, PIX/Point, kiosk/latest) | device token |
 | Webhooks (Regem inbound, MP) | token do recurso + re-escopo por tenant |
 | Público: `login`/`register`/`parear` | sem papel, **rate-limited 10/min** |
@@ -46,9 +46,31 @@ Papéis: `presidente > gerente > supervisao > execucao` (do DB, no JWT). O
 ## Superfície pública e abuso
 
 - `ThrottlerGuard` global (120/min) + throttle apertado (10/min) em
-  login/register/parear. Código de pareamento: 6 dígitos `randomInt` + TTL 15 min.
+  login/register/parear e na entrada do console (senha e cadastro do app).
+  Código de pareamento: 6 dígitos `randomInt` + TTL 15 min.
 - **Helmet** ativo; **CORS** por allowlist (não `*`); **Swagger** só com
   `SWAGGER_ENABLED=true`.
+
+## Senhas: trava por conta e segundo fator (AG0, A21 e A22)
+
+- **Trava por conta** (`senha_tentativas`, `src/common/trava-da-senha.ts`), em
+  toda porta que confere senha de pessoa: **entrada das lojas** (`POST
+  /auth/login`) — 10 erradas seguidas travam a conta por 15 min; **console da
+  distribuição** (`POST /org/auth/login` e o cadastro do app) — 5 erradas (senha
+  ou código) travam por 15 min. A vez é reservada ANTES de conferir, na mesma
+  instrução que confere o teto (tentativas em paralelo não passam do teto); o
+  acerto zera; a conta travada é recusada sem conferir a senha, com a mesma
+  resposta genérica de sempre (não diz se travou nem se a conta existe). Conta
+  pela conta (id), nunca pelo e-mail. Sem desbloqueio antes do prazo.
+- **Console: app autenticador obrigatório** (TOTP, RFC 6238). Quem ainda não tem
+  o app recebe, com a senha certa, um token de cadastro de 5 min que só serve
+  para `POST /org/auth/mfa/iniciar` e `POST /org/auth/mfa/confirmar`; a chave
+  aparece uma vez, sem códigos de recuperação. A sessão do console só vale para
+  conta ativa e com o app (conferido a cada pedido). Entradas, erros de senha e
+  de código e o cadastro do app vão para a trilha `org_auditorias`.
+- **Perdeu o celular:** `ORG_ADMIN_ZERAR_2FA=sim node
+  dist/scripts/seed-org-admin.js <email> <senha>` no container da API — a senha
+  nova vale, a trava da conta sai e o app é cadastrado de novo no próximo acesso.
 
 ## Guardas de regressão (travam o futuro)
 
@@ -72,7 +94,6 @@ cardápio, aparência, acesso da Distribuição a uma loja.
 
 ## Pendências / opcionais
 
-- **MFA (TOTP) no login do Console da Distribuição** (Regem já tem o padrão).
 - Ampliar os pontos auditados (lista acima).
 - LGPD: política de retenção/expurgo de CPF/nome do cliente.
 - Painel "rede/grupo" consolidado (dono com várias contas GoGeM) — só se um

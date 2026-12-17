@@ -2,6 +2,14 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { Usuario } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+import {
+  devolverTentativa,
+  gastarTempoDeSenha,
+  REGUA_DA_ENTRADA,
+  reservarTentativa,
+  zerarTentativas,
+  type VezDaSenha,
+} from '../common/trava-da-senha';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantContext } from '../tenant/tenant-context';
 import { LoginDto } from './dto/login.dto';
@@ -67,16 +75,48 @@ export class AuthService {
       return this.prisma.usuario.findMany({ where: { email: dto.email } });
     });
 
-    let autenticado: Usuario | null = null;
+    // A TRAVA DA CONTA (AG0, A21): 10 senhas erradas seguidas travam a conta
+    // por 15 minutos, contadas na CONTA e não no endereço de quem chama. A vez
+    // de cada conta do e-mail é reservada ANTES de conferir; travada, a senha
+    // nem é conferida nela. A chave é o id de cada conta — nunca o e-mail:
+    // qualquer um cadastra uma loja com o e-mail de outra pessoa, e o acerto na
+    // conta dele zeraria a contagem da conta da vítima.
+    const vezes = new Map<string, VezDaSenha>();
     for (const u of usuarios) {
+      vezes.set(
+        u.id,
+        await reservarTentativa(this.prisma, 'entrada', u.id, REGUA_DA_ENTRADA),
+      );
+    }
+
+    let autenticado: Usuario | null = null;
+    let conferidas = 0;
+    for (const u of usuarios) {
+      if (!vezes.get(u.id)?.reservou) continue;
+      conferidas++;
       if (await bcrypt.compare(dto.senha, u.senhaHash)) {
         autenticado = u;
         break;
       }
     }
+    // A conta travada (e o e-mail sem conta) responde no tempo de uma errada:
+    // sem isso, a resposta mais rápida diria que a conta existe ou travou.
+    const semConferir =
+      usuarios.length === 0 ? 1 : usuarios.length - conferidas;
     if (!autenticado) {
-      // Mensagem genérica: não revela se o e-mail existe.
+      for (let i = 0; i < semConferir; i++) await gastarTempoDeSenha(dto.senha);
+      // Mensagem genérica: não revela se o e-mail existe nem se travou.
       throw new UnauthorizedException('Credenciais inválidas.');
+    }
+
+    // O acerto zera a conta. As outras contas do mesmo e-mail tiveram a vez
+    // reservada, mas esta tentativa é a senha CERTA de outra conta da mesma
+    // pessoa: a vez delas volta (quem a repete só repete a senha que já sabe).
+    await zerarTentativas(this.prisma, 'entrada', autenticado.id);
+    for (const [id, vez] of vezes) {
+      if (id !== autenticado.id) {
+        await devolverTentativa(this.prisma, 'entrada', id, vez);
+      }
     }
 
     return this.emitir(autenticado);

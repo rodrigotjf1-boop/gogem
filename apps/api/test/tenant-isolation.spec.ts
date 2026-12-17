@@ -18,6 +18,8 @@ const GLOBAIS_INTENCIONAIS = new Set<string>([
   'KioskRelease', // release do APK do totem — global do produto
   'WindowsBuild', // build Windows — global do produto
   'OrgUsuario', // usuários da Distribuição (DMS), cross-tenant por design
+  'OrgAuditoria', // trilha do Console da Distribuição (DMS), como o OrgUsuario
+  'SenhaTentativa', // a trava por conta das senhas: estado de segurança lido só pelo id da conta (AG0)
 ]);
 
 const modelos = Prisma.dmmf.datamodel.models;

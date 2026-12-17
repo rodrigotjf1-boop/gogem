@@ -5,6 +5,7 @@ import { PassportModule } from '@nestjs/passport';
 import { OrgAuthController } from './org-auth.controller';
 import { OrgAuthGuard } from './org-auth.guard';
 import { OrgAuthService } from './org-auth.service';
+import { OrgCadastroGuard } from './org-cadastro.guard';
 import { OrgJwtStrategy } from './org-jwt.strategy';
 
 /**
@@ -25,7 +26,7 @@ import { OrgJwtStrategy } from './org-jwt.strategy';
     }),
   ],
   controllers: [OrgAuthController],
-  providers: [OrgAuthService, OrgJwtStrategy, OrgAuthGuard],
+  providers: [OrgAuthService, OrgJwtStrategy, OrgAuthGuard, OrgCadastroGuard],
   exports: [OrgAuthGuard, OrgAuthService],
 })
 export class OrgAuthModule {}
