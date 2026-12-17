@@ -228,16 +228,51 @@ model WindowsBuild {
 // própria (JWT com `tipo: 'org'`), separada do login do cliente. `papel` fica
 // simples por ora ('admin'); RBAC fino da org pode evoluir depois.
 model OrgUsuario {
-  id        String   @id @default(uuid())
-  email     String   @unique
-  senhaHash String
-  nome      String
-  papel     String   @default("admin")
-  ativo     Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(uuid())
+  email      String   @unique
+  senhaHash  String
+  nome       String
+  papel      String   @default("admin")
+  ativo      Boolean  @default(true)
+  // Segundo fator OBRIGATÓRIO no console (AG0, A22): a chave do app autenticador
+  // (TOTP) e se ela já foi confirmada. Sem ele ativo, a senha certa abre só o
+  // cadastro dele (token de 5 minutos) e nenhuma rota do console responde.
+  totpSecret String?
+  totpAtivo  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@map("org_usuarios")
+}
+
+// A TRAVA POR CONTA das senhas (AG0, A21): uma linha por porta e conta. A
+// tentativa é reservada aqui ANTES de conferir a senha, na mesma instrução que
+// confere o teto (`src/common/trava-da-senha.ts`); o acerto apaga a linha. GLOBAL
+// (sem tenantId): é estado de segurança, lido só pela chave (o id da conta).
+model SenhaTentativa {
+  porta        String
+  chave        String
+  erros        Int       @default(0)
+  ultimoErroEm DateTime? @db.Timestamptz(3)
+  travadaAte   DateTime? @db.Timestamptz(3)
+
+  @@id([porta, chave])
+  @@map("senha_tentativas")
+}
+
+// Trilha do Console da Distribuição (AG0, A22): entrada, senha ou código errado,
+// segundo fator ativado. GLOBAL como o `OrgUsuario` (a organização não é uma
+// empresa); só acrescenta — o código nunca altera nem apaga uma linha.
+model OrgAuditoria {
+  id           String   @id @default(uuid())
+  orgUsuarioId String?
+  acao         String
+  detalhe      Json?
+  ip           String?
+  createdAt    DateTime @default(now())
+
+  @@index([orgUsuarioId, createdAt])
+  @@map("org_auditorias")
 }
 
 // Evento de telemetria de um totem (erro/aviso/info). O totem SOBE os erros

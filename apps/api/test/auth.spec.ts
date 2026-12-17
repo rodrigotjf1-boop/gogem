@@ -4,11 +4,15 @@ import * as bcrypt from 'bcryptjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../src/auth/auth.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { travaFalsa } from './trava-falsa';
 
 function makeService() {
+  const trava = travaFalsa();
   const prisma = {
     tenant: { create: vi.fn() },
     usuario: { create: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
+    $queryRaw: trava.$queryRaw,
+    $executeRaw: trava.$executeRaw,
   };
   const jwt = { sign: vi.fn().mockReturnValue('tok.jwt') };
   const service = new AuthService(

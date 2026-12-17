@@ -19,7 +19,10 @@ export const orgApi: AxiosInstance = axios.create({
 
 orgApi.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = getOrgToken();
-  if (token) config.headers.set('Authorization', `Bearer ${token}`);
+  // Um token posto à mão (o do cadastro do segundo fator) vale no lugar da sessão.
+  if (token && !config.headers.has('Authorization')) {
+    config.headers.set('Authorization', `Bearer ${token}`);
+  }
   if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
     config.headers.delete('Content-Type');
   }
@@ -56,5 +59,20 @@ export async function orgPost<T, B = unknown>(
   config?: AxiosRequestConfig,
 ): Promise<T> {
   const { data } = await orgApi.post<T>(url, body, config);
+  return data;
+}
+
+/**
+ * POST com um token próprio no lugar da sessão: o token do CADASTRO do segundo
+ * fator (AG0, A22), que só `auth/mfa/iniciar` e `auth/mfa/confirmar` aceitam.
+ */
+export async function orgPostComToken<T, B = unknown>(
+  url: string,
+  token: string,
+  body?: B,
+): Promise<T> {
+  const { data } = await orgApi.post<T>(url, body, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
   return data;
 }
