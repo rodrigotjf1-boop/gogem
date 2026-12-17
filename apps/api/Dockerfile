@@ -13,7 +13,9 @@ FROM node:24.22.1-bookworm-slim AS base
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-RUN corepack enable && corepack prepare pnpm@9 --activate
+# pnpm EXATO, o mesmo do CI: "pnpm@9" pegaria a última 9.x do dia da construção. A lista
+# travada está no formato 9.0 — uma linha mais nova do pnpm a reescreveria.
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
 WORKDIR /app
 
 # Build. Copiamos o repo inteiro ANTES do install (o .dockerignore exclui
@@ -43,5 +45,8 @@ WORKDIR /app/apps/api
 EXPOSE 3000
 # Aplica migrations pendentes a cada subida, depois inicia.
 # `prisma` (CLI) é DEPENDENCY (não devDep) → sobrevive ao `prune --prod` e está
-# disponível aqui em runtime para o `migrate deploy`.
-CMD npx prisma migrate deploy && node dist/main.js
+# disponível aqui em runtime para o `migrate deploy`. O `--no` usa SÓ o da imagem: fora
+# de um terminal o npx assume "sim" e, se o pacote faltasse, baixaria a última versão do
+# Prisma na hora de subir; com o `--no`, falha. O `imagens.yml` prova o mesmo comando
+# dentro da imagem antes do merge.
+CMD npx --no prisma migrate deploy && node dist/main.js

@@ -120,7 +120,7 @@ Detalhe em `integrations/regem/ENDPOINTS.md`. Chave do de-para: **`produto.codig
 ## 5. Como rodar localmente
 
 ```bash
-# raiz C:\GoGeM  (pnpm; use `corepack pnpm@9` se pnpm não estiver no PATH)
+# raiz C:\GoGeM  (pnpm; use `corepack pnpm@9.15.9` se pnpm não estiver no PATH — o mesmo do CI e das imagens)
 pnpm install
 # API
 pnpm -F @gogem/api exec prisma generate

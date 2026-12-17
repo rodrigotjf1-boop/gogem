@@ -9,7 +9,8 @@
 # suporte — ERR-037). Mesma versão no CI e no .nvmrc. O nginx do final não roda Node.
 
 FROM node:24.22.1-alpine AS build
-RUN corepack enable && corepack prepare pnpm@9 --activate
+# pnpm EXATO, o mesmo do CI e da API (ver o Dockerfile da API).
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
 WORKDIR /repo
 # Repo inteiro ANTES do install (o .dockerignore da RAIZ exclui node_modules/
 # dist/.git/apps/kiosk) → o --frozen-lockfile valida contra TODOS os manifests

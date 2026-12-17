@@ -30,11 +30,14 @@ jobs:
       - name: Imagem da API
         run: docker build -f apps/api/Dockerfile -t gogem-api:prova .
 
+      # O Prisma com `npx --no`, como o CMD da imagem: só o instalado nela. Sem o `--no`, o npx
+      # fora de terminal assume "sim" e baixaria a última versão se o pacote faltasse — a
+      # conferência passaria sem o Prisma da imagem.
       - name: Node e Prisma dentro da imagem da API
         run: |
           docker run --rm gogem-api:prova node -v
           test "$(docker run --rm gogem-api:prova node -v)" = "v$(cat .nvmrc)"
-          docker run --rm gogem-api:prova npx prisma --version
+          docker run --rm gogem-api:prova npx --no prisma --version
 
       - name: Etapa de build do painel
         run: docker build -f apps/admin/Dockerfile --target build -t gogem-admin-build:prova .
