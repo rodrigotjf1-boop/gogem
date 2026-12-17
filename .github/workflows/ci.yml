@@ -19,15 +19,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # pnpm EXATO, o mesmo dos Dockerfiles: "9" pegaria a última 9.x do dia, por fora da espera de 3 dias.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 9
+          version: 9.15.9
 
       # Versão EXATA (a mesma do Dockerfile e do .nvmrc): "20"/"24" pode pegar uma
       # versão antiga guardada no executor (boletim do Node de 21/10/2026, ERR-037).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Versão do Node
@@ -54,13 +55,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # pnpm EXATO, o mesmo dos Dockerfiles: "9" pegaria a última 9.x do dia, por fora da espera de 3 dias.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 9
+          version: 9.15.9
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.1
+          node-version: 24.24.0
           cache: pnpm
 
       - name: Versão do Node
@@ -88,7 +90,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Versão EXATA (ERR-038): a do Dart que vem no Flutter 3.47.7 do totem — os dois pacotes vão dentro
+      # dele, então testado = empacotado. Sem o `sdk`, a ação pega o "stable" do dia.
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: 3.13.5
       # O pubspec.lock manda (A29): falha se ele não bater com o pubspec.yaml, e confere a soma de cada pacote baixado.
       - name: Pub get
         run: dart pub get --enforce-lockfile
@@ -107,7 +113,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # O mesmo Dart do Flutter do totem (ver o job do ESC/POS).
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+        with:
+          sdk: 3.13.5
       - name: Pub get
         run: dart pub get --enforce-lockfile
       - name: Analyze

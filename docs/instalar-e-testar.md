@@ -45,7 +45,7 @@ No projeto `gogem-staging` (referência completa: `docs/deploy-staging-gogem.md`
 ```bash
 # na raiz C:\GoGeM
 $env:VITE_API_URL="https://api.gogem.com.br/api/v1"   # PowerShell
-corepack pnpm@9 -F @gogem/admin dev                    # abre em localhost:5173
+corepack pnpm@9.15.9 -F @gogem/admin dev               # abre em localhost:5173 (o pnpm do CI e das imagens)
 ```
 
 **Opção B — hospedar** (`app.gogem.com.br`): serviço no EasyPanel buildando
