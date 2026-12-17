@@ -1,0 +1,60 @@
+# Trocas de versão em grupo, uma vez por semana, e só de versão publicada há pelo menos 3 dias (AG0, A28). Cada grupo
+# vira um PR só, que passa pelo CI inteiro.
+# No grupo entram só a versão menor e a correção. Pacote ainda no 0.x: a versão menor também pode mudar o jeito de usar;
+# por isso as correções deles vêm num grupo próprio, e a versão menor vem sozinha.
+# A versão principal das peças da API e do painel não vem (NestJS, Prisma, React, Vite, Tailwind, ESLint, TypeScript,
+# @types/node e as outras): cada troca dessas tem plano próprio, com o CI provando.
+# Fora daqui: as imagens Docker (o Node exato anda junto no .nvmrc, nos Dockerfiles e no CI, ERR-037) e o totem
+# (Flutter, com o pubspec.lock exigido no CI): o que muda ali só se prova no totem, com a impressora e a maquininha.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      js:
+        patterns: ['*']
+        exclude-patterns:
+          - 'class-transformer'
+          - 'class-validator'
+          - 'class-variance-authority'
+          - 'eslint-plugin-react-refresh'
+          - 'lucide-react'
+          - 'passport'
+          - 'reflect-metadata'
+        update-types: ['minor', 'patch']
+      js-0x:
+        patterns:
+          - 'class-transformer'
+          - 'class-validator'
+          - 'class-variance-authority'
+          - 'eslint-plugin-react-refresh'
+          - 'lucide-react'
+          - 'passport'
+          - 'reflect-metadata'
+        update-types: ['patch']
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      acoes:
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1
