@@ -26,8 +26,9 @@ jobs:
       - name: Versão do Node
         run: node -v
 
+      # O lock manda, como nas imagens (apps/*/Dockerfile): mudou um package.json, o pnpm-lock.yaml vai junto.
       - name: Install
-        run: pnpm install --frozen-lockfile=false
+        run: pnpm install --frozen-lockfile
 
       - name: Lint
         run: pnpm lint
@@ -57,7 +58,7 @@ jobs:
         run: node -v
 
       - name: Install
-        run: pnpm install --frozen-lockfile=false
+        run: pnpm install --frozen-lockfile
 
       - name: Typecheck
         run: pnpm -F @gogem/admin run typecheck
