@@ -14,8 +14,8 @@ Aplicar antes de instalar o APK novo (senão a API dá 500 por coluna ausente).
 
 **Como:** o deploy do `gogem-api` na EasyPanel roda `prisma migrate deploy` no
 start. Confirmar nos logs do último deploy da `main`. Se não rodar sozinho,
-executar no container: `npx --no prisma migrate deploy` (o `--no` usa só o Prisma
-da imagem, nunca baixa outro).
+executar no container: `npx --no -- prisma migrate deploy` (o `--no` usa só o Prisma
+da imagem, nunca baixa outro; o `--` separa as opções do npx das do Prisma).
 
 ## 2. Instalar o APK 0.5.0 no(s) totem(ns)
 Desinstalar a versão antiga primeiro (permissões/estado limpos).

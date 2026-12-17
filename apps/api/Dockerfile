@@ -48,6 +48,8 @@ EXPOSE 3000
 # `prisma` (CLI) é DEPENDENCY (não devDep) → sobrevive ao `prune --prod` e está
 # disponível aqui em runtime para o `migrate deploy`. O `--no` usa SÓ o da imagem: fora
 # de um terminal o npx assume "sim" e, se o pacote faltasse, baixaria a última versão do
-# Prisma na hora de subir; com o `--no`, falha. O `imagens.yml` prova o mesmo comando
-# dentro da imagem antes do merge.
-CMD npx --no prisma migrate deploy && node dist/main.js
+# Prisma na hora de subir; com o `--no`, falha. O `--` logo depois do `--no` é obrigatório:
+# sem ele, o npx toma o `prisma` como valor do `--no` e as opções com traço que vêm depois
+# vão para o npm, não para o Prisma (ERR-063). O `imagens.yml` prova o mesmo comando dentro
+# da imagem antes do merge.
+CMD npx --no -- prisma migrate deploy && node dist/main.js
