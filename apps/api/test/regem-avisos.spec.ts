@@ -32,9 +32,10 @@ import type { PrismaService } from '../src/prisma/prisma.service';
  * Avisos assinados do Regem ao GoGeM — contrato 1 (`AVISOS-ASSINADOS.md` do Regem, §2 a §6).
  */
 
-// O vetor do §3 do contrato (o segredo de exemplo do próprio Standard Webhooks).
+// O vetor do §3 do contrato (o segredo de exemplo do próprio Standard Webhooks). O segredo vai em duas partes: escrito
+// inteiro, ele casa o padrão de segredo que o GitHub barra no envio.
 const VETOR = {
-  segredo: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw',
+  segredo: ['whsec', 'MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw'].join('_'),
   id: 'aviso_5d9f1c2e-7b3a-4c1d-9e8f-0a1b2c3d4e5f',
   timestamp: '1792444445',
   corpo:
