@@ -7,6 +7,12 @@ on:
 
 # O token do GitHub em cada job só lê o repositório, e nenhum checkout guarda a credencial no .git do executor (AG0,
 # A27: o zizmor confere). As ações vêm presas pelo commit, com a versão no comentário; o Dependabot as atualiza (A28).
+#
+# O primeiro passo de cada job é o harden-runner (AG0, A30), que anota cada conexão que o executor abre
+# (egress-policy: audit = só anota, não barra). Nos jobs que instalam do npm (js e admin), as peças vêm pelo Secure
+# Registry dele: versão publicada há menos de 3 dias (o mesmo prazo do Dependabot) e peça conhecida como comprometida
+# não são entregues, e o pnpm install para. Por isso o setup-node vai sem o cache do pnpm: a peça que viesse do cache
+# não passaria pelo registro.
 permissions:
   contents: read
 
@@ -15,6 +21,13 @@ jobs:
     name: Lint + typecheck (JS/TS workspaces)
     runs-on: ubuntu-latest
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -26,10 +39,11 @@ jobs:
 
       # Versão EXATA (a mesma do Dockerfile e do .nvmrc): "20"/"24" pode pegar uma
       # versão antiga guardada no executor (boletim do Node de 21/10/2026, ERR-037).
+      # Sem o cache do pnpm: toda peça passa pelo Secure Registry (ver o começo do arquivo).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.24.0
-          cache: pnpm
+          package-manager-cache: false
 
       - name: Versão do Node
         run: node -v
@@ -51,6 +65,13 @@ jobs:
     name: Admin (React + Vite) — typecheck + build + test
     runs-on: ubuntu-latest
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+          secure-registry: |
+            npm:
+              cooldown:
+                days: 3
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -63,7 +84,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.24.0
-          cache: pnpm
+          package-manager-cache: false
 
       - name: Versão do Node
         run: node -v
@@ -87,6 +108,9 @@ jobs:
       run:
         working-directory: packages/escpos
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -110,6 +134,9 @@ jobs:
       run:
         working-directory: packages/payment
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -131,6 +158,9 @@ jobs:
       run:
         working-directory: apps/kiosk
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -160,6 +190,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
