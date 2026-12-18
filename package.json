@@ -11,5 +11,18 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "pnpm -r --if-present run test",
     "build": "pnpm -r --if-present run build"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines"
+    ],
+    "ignoredBuiltDependencies": [
+      "@nestjs/core",
+      "esbuild",
+      "fsevents",
+      "msw",
+      "prisma"
+    ]
   }
 }

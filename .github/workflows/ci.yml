@@ -13,6 +13,11 @@ on:
 # Registry dele: versão publicada há menos de 3 dias (o mesmo prazo do Dependabot) e peça conhecida como comprometida
 # não são entregues, e o pnpm install para. Por isso o setup-node vai sem o cache do pnpm: a peça que viesse do cache
 # não passaria pelo registro.
+#
+# A política das peças (AG0, A45): script de instalação de dependência só roda o liberado no "pnpm" do package.json da
+# raiz (onlyBuiltDependencies; o pnpm 9 não roda o dos outros, aqui e nas imagens), e o job js confere, depois do
+# install, que toda peça com script está decidida ali (liberada ou em ignoredBuiltDependencies) e que o lock só traz
+# peças do registro (scripts/conferir-pecas-com-script.mjs). Peça nova com script e sem decisão para o CI.
 permissions:
   contents: read
 
@@ -51,6 +56,10 @@ jobs:
       # O lock manda, como nas imagens (apps/*/Dockerfile): mudou um package.json, o pnpm-lock.yaml vai junto.
       - name: Install
         run: pnpm install --frozen-lockfile
+
+      # Toda peça com script de instalação decidida no package.json da raiz, e o lock só com peças do registro (A45).
+      - name: Peças com script de instalação
+        run: node scripts/conferir-pecas-com-script.mjs
 
       - name: Lint
         run: pnpm lint
