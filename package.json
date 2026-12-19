@@ -2,6 +2,7 @@
   "name": "gogem",
   "version": "0.0.0",
   "private": true,
+  "packageManager": "pnpm@9.15.9",
   "description": "GoGeM by DMS — plataforma white-label de autoatendimento para food service",
   "engines": {
     "node": ">=24.24.0"
