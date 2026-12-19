@@ -4,8 +4,11 @@
 # por isso as correções deles vêm num grupo próprio, e a versão menor vem sozinha.
 # A versão principal das peças da API e do painel não vem (NestJS, Prisma, React, Vite, Tailwind, ESLint, TypeScript,
 # @types/node e as outras): cada troca dessas tem plano próprio, com o CI provando.
-# Fora daqui: as imagens Docker (o Node exato anda junto no .nvmrc, nos Dockerfiles e no CI, ERR-037) e o totem
-# (Flutter, com o pubspec.lock exigido no CI): o que muda ali só se prova no totem, com a impressora e a maquininha.
+# As imagens Docker (o painel e a API) ficam presas pela versão exata e pelo digest (AG0, A29): daqui só vem o digest
+# novo da MESMA tag, depois de 3 dias. A versão do Node anda junto no .nvmrc, nos Dockerfiles e no CI (ERR-037) e muda
+# por decisão; o nginx fica na linha estável 1.30.
+# Fora daqui: o totem (Flutter, com o pubspec.lock exigido no CI): o que muda ali só se prova no totem, com a impressora
+# e a maquininha.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -57,4 +60,24 @@ updates:
       acoes:
         patterns: ['*']
         update-types: ['minor', 'patch']
+    open-pull-requests-limit: 1
+
+  # Só o digest novo da MESMA tag, depois de 3 dias: a versão das imagens muda por decisão (comentário do topo).
+  - package-ecosystem: docker
+    directories: ['/apps/admin', '/apps/api']
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/Sao_Paulo
+    cooldown:
+      default-days: 3
+    groups:
+      imagens:
+        patterns: ['*']
+    ignore:
+      - dependency-name: 'node'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: 'nginxinc/nginx-unprivileged'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
     open-pull-requests-limit: 1
