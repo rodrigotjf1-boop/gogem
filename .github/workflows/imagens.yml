@@ -9,6 +9,8 @@ on:
     paths:
       - 'apps/api/Dockerfile'
       - 'apps/admin/Dockerfile'
+      - 'apps/api/entrada.sh'
+      - 'apps/admin/nginx.conf'
       - '.nvmrc'
       - 'package.json'
       - 'pnpm-lock.yaml'
@@ -54,3 +56,60 @@ jobs:
         run: |
           docker run --rm gogem-admin-build:prova node -v
           test "$(docker run --rm gogem-admin-build:prova node -v)" = "v$(cat .nvmrc)"
+
+      # Sem root (AG0, A35). A API: o comando roda como `node`; a entrada acerta a pasta das mídias
+      # gravada como root (a pasta, a subpasta e o arquivo antigo viram do `node`, e o novo grava)
+      # sem seguir o link que aponta para fora dela (o /etc/passwd continua do root). Cada conferência
+      # compara a SAÍDA inteira, não só o código de saída (ERR-063).
+      - name: A API roda sem root e a entrada acerta a pasta das mídias
+        run: |
+          test "$(docker run --rm gogem-api:prova id -un)" = "node"
+          docker volume create midia-prova
+          docker run --rm --entrypoint sh -v midia-prova:/data/midia gogem-api:prova \
+            -c 'mkdir -p /data/midia/fotos && touch /data/midia/fotos/antiga.jpg && ln -s /etc/passwd /data/midia/link'
+          saida="$(docker run --rm -e MIDIA_PASTA=/data/midia -v midia-prova:/data/midia gogem-api:prova \
+            sh -c 'id -un; stat -c %U /data/midia /data/midia/fotos /data/midia/fotos/antiga.jpg; stat -c %U /data/midia/link; stat -L -c %U /data/midia/link; touch /data/midia/fotos/nova.jpg && echo gravou')"
+          echo "$saida"
+          test "$saida" = "$(printf 'node\nnode\nnode\nnode\nnode\nroot\ngravou')"
+          docker volume rm midia-prova
+
+      # A saúde da API pela verificação da própria imagem, com um servidor de mentira na porta do
+      # PORT: 200 em /api/v1/health fica "healthy" e 500 fica "unhealthy". O intervalo e o prazo
+      # inicial são encurtados só aqui; o comando é o da imagem. O processo 1 é do `node`.
+      - name: A verificação de saúde da API (boa e ruim)
+        run: |
+          esperar() {
+            for _ in $(seq 1 40); do
+              s="$(docker inspect -f '{{.State.Health.Status}}' "$1")"
+              [ "$s" = "$2" ] && return 0
+              sleep 1
+            done
+            echo "$1 ficou em: $s"; docker inspect -f '{{json .State.Health}}' "$1"; return 1
+          }
+          docker run -d --name saude-boa --health-interval=1s --health-start-period=1s -e PORT=3999 gogem-api:prova \
+            node -e "require('http').createServer((q,s)=>{s.statusCode=q.url==='/api/v1/health'?200:404;s.end()}).listen(3999)"
+          docker run -d --name saude-ruim --health-interval=1s --health-start-period=1s -e PORT=3999 gogem-api:prova \
+            node -e "require('http').createServer((q,s)=>{s.statusCode=500;s.end()}).listen(3999)"
+          esperar saude-boa healthy
+          esperar saude-ruim unhealthy
+          test "$(docker exec saude-boa stat -c %U /proc/1)" = "node"
+          docker rm -f saude-boa saude-ruim
+
+      # O painel inteiro: nginx 1.30 sem root (o processo 1 é do `nginx`), na porta 80 de sempre, a
+      # rota do React caindo no index.html, e a saúde da imagem boa.
+      - name: Imagem do painel
+        run: docker build -f apps/admin/Dockerfile -t gogem-admin:prova .
+
+      - name: O painel roda sem root, na porta 80, com a saúde boa
+        run: |
+          docker run -d --name painel -p 8088:80 --health-interval=1s --health-start-period=1s gogem-admin:prova
+          for _ in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8088/ && break; sleep 1; done
+          test "$(docker exec painel stat -c %U /proc/1)" = "nginx"
+          docker exec painel nginx -v 2>&1 | tee /dev/stderr | grep -qE '^nginx version: nginx/1\.30\.'
+          curl -fsS http://127.0.0.1:8088/uma/rota/do/react | grep -q '<div id="root"></div>'
+          for _ in $(seq 1 30); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' painel)" = "healthy" ] && break
+            sleep 1
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' painel)" = "healthy"
+          docker rm -f painel

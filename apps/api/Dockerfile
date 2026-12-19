@@ -42,8 +42,21 @@ COPY --from=build /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=build /app/apps/api/dist ./apps/api/dist
 COPY --from=build /app/apps/api/prisma ./apps/api/prisma
 COPY --from=build /app/apps/api/package.json ./apps/api/
+# Sem root (AG0, A35): a entrada acerta o dono da pasta das mídias e troca para o usuário `node`
+# antes do CMD (ver apps/api/entrada.sh). O `sed` tira o CR de uma cópia feita no Windows; o
+# `setpriv --version` falha a construção se a base perder o util-linux.
+COPY apps/api/entrada.sh /usr/local/bin/gogem-entrada
+RUN sed -i 's/\r$//' /usr/local/bin/gogem-entrada \
+ && chmod 0755 /usr/local/bin/gogem-entrada \
+ && setpriv --version
+ENTRYPOINT ["/usr/local/bin/gogem-entrada"]
 WORKDIR /app/apps/api
 EXPOSE 3000
+# Saúde pela rota que não toca no banco (GET /api/v1/health), na porta do PORT. O prazo inicial
+# de 5 min cobre o `migrate deploy` da subida: no EasyPanel, o contêiner que fica "unhealthy" é
+# trocado, e uma migration longa cortada no meio voltaria a cada subida.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 # Aplica migrations pendentes a cada subida, depois inicia.
 # `prisma` (CLI) é DEPENDENCY (não devDep) → sobrevive ao `prune --prod` e está
 # disponível aqui em runtime para o `migrate deploy`. O `--no` usa SÓ o da imagem: fora

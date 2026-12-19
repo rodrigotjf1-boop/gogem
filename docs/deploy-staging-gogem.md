@@ -46,6 +46,12 @@ Use **Dockerfile** (recomendado — determinístico). Arquivo `apps/api/Dockerfi
 
 O Dockerfile já roda `prisma generate` e o build; o comando de start executa `prisma migrate deploy` antes do `node dist/main.js` — assim toda subida aplica migrations pendentes.
 
+A API roda como o usuário `node`, nunca como root (AG0, A35). A entrada da imagem (`apps/api/entrada.sh`) acerta,
+a cada subida, o dono do que estiver na `MIDIA_PASTA` e ainda não for do `node` — o volume antigo, gravado como
+root, passa sozinho na primeira subida, sem comando no painel. A imagem traz a verificação de saúde
+(`GET /api/v1/health`, que não toca no banco, com 5 minutos de prazo inicial para o `migrate deploy`). O painel
+(`apps/admin/Dockerfile`) roda no nginx 1.30 sem root, na mesma porta 80.
+
 ## 3. Variáveis de ambiente do `gogem-api`
 
 Use o `env.staging.example` deste pacote como base. Resumo:
