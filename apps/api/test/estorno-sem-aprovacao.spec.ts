@@ -92,9 +92,12 @@ describe('as duas entradas do cancelamento do Regem', () => {
       cancelamento as never,
     );
     // O token é conferido no banco; aqui só importa a regra que vem depois dele.
+    // O método é privado: o teste o vê pela forma mínima de que precisa
+    // (no Vitest 4, o spyOn sobre `never` devolve `never`).
+    type ComToken = { tenantPorToken: (token: string) => Promise<string> };
     const tenantPorToken = vi
-      .spyOn(s as never, 'tenantPorToken' as never)
-      .mockResolvedValue('t1' as never);
+      .spyOn(s as unknown as ComToken, 'tenantPorToken')
+      .mockResolvedValue('t1');
     return { s, cancelamento, tenantPorToken };
   }
   const aviso = (pedido: Record<string, unknown>) => ({
