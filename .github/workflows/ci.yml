@@ -37,10 +37,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # pnpm EXATO, o mesmo dos Dockerfiles: "9" pegaria a última 9.x do dia, por fora da espera de 3 dias.
+      # pnpm EXATO, o do "packageManager" do package.json (o mesmo dos Dockerfiles e do Dependabot): "9" pegaria a
+      # última 9.x do dia, por fora da espera de 3 dias. Sem "version" aqui: a ação lê o packageManager.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9.15.9
 
       # Versão EXATA (a mesma do Dockerfile e do .nvmrc): "20"/"24" pode pegar uma
       # versão antiga guardada no executor (boletim do Node de 21/10/2026, ERR-037).
@@ -85,10 +84,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # pnpm EXATO, o mesmo dos Dockerfiles: "9" pegaria a última 9.x do dia, por fora da espera de 3 dias.
+      # pnpm EXATO, o do "packageManager" do package.json (o mesmo dos Dockerfiles e do Dependabot): "9" pegaria a
+      # última 9.x do dia, por fora da espera de 3 dias. Sem "version" aqui: a ação lê o packageManager.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 9.15.9
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
