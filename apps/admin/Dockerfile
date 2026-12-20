@@ -28,7 +28,9 @@ RUN pnpm install --frozen-lockfile --filter @gogem/admin... \
 # contêiner (net.ipv4.ip_unprivileged_port_start=0, desde a 20.10). O imagens.yml prova o usuário,
 # a porta 80, a rota do React e a saúde antes do merge.
 FROM nginx:1.30-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
-RUN sed -i -e '/^user /d' -e 's,^pid .*;,pid /tmp/nginx.pid;,' \
+# A base sai de tempos em tempos, e a correção do Alpine sai antes: o `apk upgrade` traz as peças do sistema em dia.
+RUN apk upgrade --no-cache \
+ && sed -i -e '/^user /d' -e 's,^pid .*;,pid /tmp/nginx.pid;,' \
   -e '/^http {/a client_body_temp_path /tmp/client_temp; proxy_temp_path /tmp/proxy_temp; fastcgi_temp_path /tmp/fastcgi_temp; uwsgi_temp_path /tmp/uwsgi_temp; scgi_temp_path /tmp/scgi_temp;' /etc/nginx/nginx.conf \
  && grep -q '^pid /tmp/nginx.pid;' /etc/nginx/nginx.conf && grep -q '^client_body_temp_path /tmp/client_temp;' /etc/nginx/nginx.conf
 USER nginx
