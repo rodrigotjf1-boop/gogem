@@ -123,7 +123,7 @@ jobs:
           persist-credentials: false
       # Versão EXATA (ERR-038): a do Dart que vem no Flutter 3.47.7 do totem — os dois pacotes vão dentro
       # dele, então testado = empacotado. Sem o `sdk`, a ação pega o "stable" do dia.
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
         with:
           sdk: 3.13.5
       # O pubspec.lock manda (A29): falha se ele não bater com o pubspec.yaml, e confere a soma de cada pacote baixado.
@@ -148,7 +148,7 @@ jobs:
         with:
           persist-credentials: false
       # O mesmo Dart do Flutter do totem (ver o job do ESC/POS).
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
         with:
           sdk: 3.13.5
       - name: Pub get
