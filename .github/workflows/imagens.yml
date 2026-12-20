@@ -49,6 +49,13 @@ jobs:
           echo "$prisma"
           grep -qE '^prisma +: [0-9]' <<< "$prisma"
 
+      # A imagem leva só as peças de produção: carregar o programa inteiro (sem ligar) acusa a peça que faltou. O erro
+      # que não é de peça faltando (uma variável que só existe no ar) não reprova aqui.
+      - name: A API carrega só com as peças de produção
+        run: |
+          docker run --rm gogem-api:prova node -e "try{require('./dist/app.module');console.log('carregou inteira')}catch(e){console.log(e.code||e.name,String(e.message).split('\n')[0]);process.exit(e.code==='MODULE_NOT_FOUND'?1:0)}"
+          ! docker run --rm gogem-api:prova sh -c 'ls -d /app/node_modules/.pnpm/vite@* /app/node_modules/.pnpm/typescript@*' 2>/dev/null | grep .
+
       - name: Etapa de build do painel
         run: docker build -f apps/admin/Dockerfile --target build -t gogem-admin-build:prova .
 
@@ -95,7 +102,7 @@ jobs:
           test "$(docker exec saude-boa stat -c %U /proc/1)" = "node"
           docker rm -f saude-boa saude-ruim
 
-      # O painel inteiro: nginx 1.30 sem root (o processo 1 é do `nginx`), na porta 80 de sempre, a
+      # O painel inteiro: o nginx oficial, linha 1.30, sem root (o processo 1 é do `nginx`), na porta 80 de sempre, a
       # rota do React caindo no index.html, e a saúde da imagem boa.
       - name: Imagem do painel
         run: docker build -f apps/admin/Dockerfile -t gogem-admin:prova .
