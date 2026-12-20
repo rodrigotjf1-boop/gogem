@@ -21,13 +21,18 @@ ENV VITE_API_URL=$VITE_API_URL
 RUN pnpm install --frozen-lockfile --filter @gogem/admin... \
  && pnpm -F @gogem/admin run build
 
-# nginx sem root e numa linha com correção (AG0, A35): a imagem oficial do nginx roda como root,
-# e a linha 1.27 não recebe mais correção. A nginx-unprivileged roda como o usuário `nginx`, com o
-# pid e os temporários em /tmp, na linha estável 1.30 (a mesma dos sites da DMS). A porta continua
+# nginx sem root e numa linha com correção (AG0, A35): a base é a oficial, na linha estável 1.30 (a
+# mesma dos sites da DMS), e o ajuste abaixo a faz rodar como o usuário `nginx`, com o pid e os
+# temporários em /tmp. A variante "slim" vem sem o curl e os módulos, que aqui ninguém usa. A porta continua
 # a 80, para o EasyPanel não mudar: o Docker deixa usuário comum abrir porta baixa dentro do
 # contêiner (net.ipv4.ip_unprivileged_port_start=0, desde a 20.10). O imagens.yml prova o usuário,
 # a porta 80, a rota do React e a saúde antes do merge.
-FROM nginxinc/nginx-unprivileged:1.30-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+FROM nginx:1.30-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+# A base sai de tempos em tempos, e a correção do Alpine sai antes: o `apk upgrade` traz as peças do sistema em dia.
+RUN apk upgrade --no-cache \
+ && sed -i -e '/^user /d' -e 's,^pid .*;,pid /tmp/nginx.pid;,' \
+  -e '/^http {/a client_body_temp_path /tmp/client_temp; proxy_temp_path /tmp/proxy_temp; fastcgi_temp_path /tmp/fastcgi_temp; uwsgi_temp_path /tmp/uwsgi_temp; scgi_temp_path /tmp/scgi_temp;' /etc/nginx/nginx.conf \
+ && grep -q '^pid /tmp/nginx.pid;' /etc/nginx/nginx.conf && grep -q '^client_body_temp_path /tmp/client_temp;' /etc/nginx/nginx.conf
 USER nginx
 COPY apps/admin/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /repo/apps/admin/dist /usr/share/nginx/html

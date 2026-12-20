@@ -27,8 +27,13 @@ FROM base AS build
 COPY . .
 RUN pnpm install --frozen-lockfile --filter @gogem/api... \
  && pnpm -F @gogem/api exec prisma generate \
- && pnpm -F @gogem/api run build \
- && pnpm prune --prod
+ && pnpm -F @gogem/api run build
+# Só as peças de produção seguem para a imagem final. O `pnpm prune --prod` limpa a raiz do monorepo e deixa as
+# ferramentas de montagem dos pacotes; instalar de novo, do que já está baixado, não deixa nenhuma. O cliente do
+# Prisma mora em node_modules: é gerado outra vez.
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules \
+ && pnpm install --frozen-lockfile --prod --offline --filter @gogem/api... \
+ && pnpm -F @gogem/api exec prisma generate
 
 FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runner
 # openssl também no runtime: o `prisma migrate deploy` do CMD roda aqui.
@@ -58,7 +63,7 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 # Aplica migrations pendentes a cada subida, depois inicia.
-# `prisma` (CLI) é DEPENDENCY (não devDep) → sobrevive ao `prune --prod` e está
+# `prisma` (CLI) é DEPENDENCY (não devDep) → vem na instalação de produção e está
 # disponível aqui em runtime para o `migrate deploy`. O `--no` usa SÓ o da imagem: fora
 # de um terminal o npx assume "sim" e, se o pacote faltasse, baixaria a última versão do
 # Prisma na hora de subir; com o `--no`, falha. O `--` logo depois do `--no` é obrigatório:
