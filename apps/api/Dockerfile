@@ -10,7 +10,7 @@
 # 07/12/2026 (e o de 10/11/2026, 24.22.3: HTTP/2, HTTP e TLS); antes, a 24.22.1 do
 # boletim de 21/10/2026. A linha 20 está fora de suporte desde abril/2026 (ERR-037).
 # Mesma versão no CI e no .nvmrc.
-FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS base
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS base
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
@@ -35,7 +35,7 @@ RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules \
  && pnpm install --frozen-lockfile --prod --offline --filter @gogem/api... \
  && pnpm -F @gogem/api exec prisma generate
 
-FROM node:24.24.0-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runner
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS runner
 # openssl também no runtime: o `prisma migrate deploy` do CMD roda aqui.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssl ca-certificates \
