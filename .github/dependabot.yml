@@ -45,6 +45,9 @@ updates:
     ignore:
       - dependency-name: '*'
         update-types: ['version-update:semver-major']
+      # A 0.5 só funciona com o ESLint 9 (e a configuração nova dele); o painel está no 8. Entra junto com a troca do ESLint.
+      - dependency-name: 'eslint-plugin-react-refresh'
+        update-types: ['version-update:semver-minor']
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
