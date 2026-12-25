@@ -190,6 +190,29 @@ async function passo(nome, fn) {
   console.log(`✔ em ${Math.round((Date.now() - inicio) / 1000)} s`);
 }
 
+/**
+ * Desliga e liga, como a loja faz todo dia. Daí em diante a única tela inicial aberta é a do totem,
+ * e é ela que o Android reabre depois de trocar o app; antes, por baixo ainda havia a de fábrica.
+ */
+async function desligarELigar(comEleDesligado = () => {}) {
+  const ligacao = async () =>
+    (await sh('cat /proc/sys/kernel/random/boot_id; getprop ro.boottime.init').catch(() => '')).trim();
+  const antes = await ligacao();
+  await adb('reboot');
+  comEleDesligado();
+  await esperar('o Android ligar de novo', 240, async () => {
+    const agora = await ligacao();
+    if (!agora || agora === antes) return false;
+    return (await sh('getprop sys.boot_completed').catch(() => '')).trim() === '1';
+  });
+}
+
+/** Sem ser dono do aparelho, o Android pergunta se pode fixar a tela. */
+async function fixarATela() {
+  await tocar('a pergunta de fixar a tela', comId('com.android.systemui:id/screen_pinning_ok_button'));
+  await esperar('a tela fixada', 20, async () => (await estado()).trava === 'PINNED');
+}
+
 /** O totem na frente, preso e em uma tela só, sem ninguém tocar. */
 async function abertoEPreso(versao, segundos = 120) {
   const e = await esperar(`a versão ${versao} aberta e presa`, segundos, async () => {
@@ -253,8 +276,12 @@ async function prova() {
       return false;
     });
     conferir(api.codigos[0] === '123456', 'o código digitado chegou ao servidor');
-    await tocar('a pergunta de fixar a tela', comId('com.android.systemui:id/screen_pinning_ok_button'));
-    await esperar('a tela fixada', 20, async () => (await estado()).trava === 'PINNED');
+    await fixarATela();
+    await desligarELigar();
+    await esperar('o totem abrir ao ligar', 60, async () =>
+      (await estado().catch(() => null))?.naFrente === TELA,
+    );
+    await fixarATela();
     await foto('pareado');
   });
 
@@ -274,10 +301,13 @@ async function prova() {
     await tocarNoPainel('ATUALIZAR O APP');
     await esperar('a pergunta do Android', 60, noInstalador);
     await tocar('o botão Instalar', comId('android:id/button1'));
-    await esperar('a 46 instalada', 60, async () => (await estado()).versao === 46);
-    await esperar('o totem de volta', 60, async () => (await estado()).naFrente === TELA);
-    await tocar('a pergunta de fixar a tela', comId('com.android.systemui:id/screen_pinning_ok_button'));
-    await esperar('a tela fixada', 20, async () => (await estado()).trava === 'PINNED');
+    const inicio = Date.now();
+    await esperar('a 46 aberta', 120, async () => {
+      const e = await estado().catch(() => null);
+      return e?.versao === 46 && e.naFrente === TELA;
+    });
+    console.log(`  do toque até a versão nova na tela: ${Math.round((Date.now() - inicio) / 1000)} s`);
+    await fixarATela();
     await sinalDa(46, 'confirmacao');
     conferir(true, 'a 46 abriu sozinha depois do toque, pareada, e a tela fixa de novo');
   });
@@ -348,12 +378,7 @@ async function prova() {
   });
 
   await passo('desligado e ligado, abre preso e recebe a versão que esperava', async () => {
-    await adb('reboot');
-    publicar('totem-48', 48);
-    await adb('wait-for-device');
-    await esperar('o Android ligar', 180, async () =>
-      (await sh('getprop sys.boot_completed').catch(() => '')).trim() === '1',
-    );
+    await desligarELigar(() => publicar('totem-48', 48));
     await abertoEPreso(48, 240);
     await sinalDa(48, 'silencioso');
     await foto('depois-de-ligar');
@@ -400,19 +425,26 @@ async function prova() {
   });
 }
 
+/** O inteiro vai para os arquivos; o que costuma bastar, para a saída da execução. */
 async function guardarOQueAconteceu() {
   await foto('falhou').catch(() => {});
+  const guardado = {};
   for (const [nome, comando] of [
     ['log-do-android.txt', ['logcat', '-d', '-v', 'time']],
     ['telas-do-android.txt', ['shell', 'dumpsys activity activities']],
     ['dono-do-aparelho.txt', ['shell', 'dumpsys device_policy']],
   ]) {
-    const saida = await adb(...comando).catch((e) => `${e.message}`);
-    writeFileSync(join(FOTOS, nome), saida);
+    guardado[nome] = await adb(...comando).catch((e) => `${e.message}`);
+    writeFileSync(join(FOTOS, nome), guardado[nome]);
   }
+  const nos = await naTela().catch((e) => [{ texto: `sem leitura da tela: ${e.message}` }]);
+  console.error('na tela:', JSON.stringify(nos.map((n) => n.texto).filter(Boolean)));
   console.error('último estado:', JSON.stringify(await estado().catch(() => null)));
   console.error('últimos sinais:', JSON.stringify(api.sinais.slice(-4), null, 1));
   console.error('últimos avisos:', JSON.stringify(api.avisos.slice(-4), null, 1));
+  const doTotem = /GoGeM|flutter|LockTask|PackageInstaller|AndroidRuntime|START u0|error code|gogem_kiosk/i;
+  const linhas = guardado['log-do-android.txt'].split('\n').filter((l) => doTotem.test(l));
+  console.error(`log do Android, o que é do totem:\n${linhas.slice(-80).join('\n')}`);
 }
 
 try {
