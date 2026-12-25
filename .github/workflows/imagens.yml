@@ -114,6 +114,12 @@ jobs:
           test "$(docker exec painel stat -c %U /proc/1)" = "nginx"
           docker exec painel nginx -v 2>&1 | tee /dev/stderr | grep -qE '^nginx version: nginx/1\.30\.'
           curl -fsS http://127.0.0.1:8088/uma/rota/do/react | grep -q '<div id="root"></div>'
+          # A página é conferida a cada visita, senão o painel antigo segue abrindo depois do deploy (ERR-089). O
+          # arquivo com hash no nome fica guardado.
+          guarda() { curl -fsS -o /dev/null -D - "http://127.0.0.1:8088$1" | tr -d '\r' | grep -i '^cache-control:'; }
+          test "$(guarda /)" = "Cache-Control: no-cache"
+          test "$(guarda /uma/rota/do/react)" = "Cache-Control: no-cache"
+          guarda "$(curl -fsS http://127.0.0.1:8088/ | grep -o '/assets/index-[A-Za-z0-9_-]*\.js')" | grep immutable
           for _ in $(seq 1 30); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' painel)" = "healthy" ] && break
             sleep 1
