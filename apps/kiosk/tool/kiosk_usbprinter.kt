@@ -1,8 +1,8 @@
 // Plugin USB da impressora (TM-T88VII) — canal `gogem/usb_printer`
 // (open/close/write/read) + EventChannel `gogem/usb_printer/asb`.
 //
-// COPIADO pelo build-apk.yml para o projeto Android gerado por
-// `flutter create --org com.dms.gogem` (a pasta android/ não é versionada).
+// COPIADO por tool/preparar-android.sh para o projeto Android gerado por
+// `flutter create` (a pasta android/ não é versionada).
 // Registrado no MainActivity.configureFlutterEngine.
 //
 // O endpoint IN é COMPARTILHADO entre a leitura síncrona (DLE EOT, dentro de
@@ -22,6 +22,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.*
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -44,11 +45,15 @@ class UsbPrinterPlugin(private val ctx: Context) {
 
     private var permReceiver: BroadcastReceiver? = null
     @Volatile private var pedindoPermissao = false
+    private var pedidoEm = 0L
 
     companion object {
         private const val TAG = "UsbPrinter"
         private const val EPSON_VID = 0x04B8
         private const val ACAO_PERMISSAO = "br.com.dms.gogem_kiosk.USB_PERMISSION"
+
+        /** Pergunta sem resposta por este tempo: faz de novo. */
+        private const val REPETIR_PEDIDO_MS = 5 * 60_000L
     }
 
     fun registrar(engine: FlutterEngine) {
@@ -134,14 +139,21 @@ class UsbPrinterPlugin(private val ctx: Context) {
         return ok
     }
 
-    /** Diálogo do sistema pedindo acesso à impressora. */
+    /**
+     * Diálogo do sistema pedindo acesso à impressora. A tela presa pode ter barrado ou coberto a
+     * pergunta: sem resposta, ela volta, em vez de o totem ficar sem impressora até reiniciar.
+     */
     private fun solicitarPermissao(mgr: UsbManager, dev: UsbDevice) {
-        if (pedindoPermissao) return
+        val agora = SystemClock.elapsedRealtime()
+        if (pedindoPermissao && agora - pedidoEm < REPETIR_PEDIDO_MS) return
         pedindoPermissao = true
+        pedidoEm = agora
+        PoliticaDoTotem.janelaDaImpressora(ctx, aberta = true)
         if (permReceiver == null) {
             permReceiver = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
                     pedindoPermissao = false
+                    PoliticaDoTotem.janelaDaImpressora(ctx, aberta = false)
                     val ok = i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     Log.i(TAG, "permissão USB concedida=$ok")
                 }

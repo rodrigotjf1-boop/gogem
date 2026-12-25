@@ -60,6 +60,7 @@ model Tenant {
   pointPayments       PointPayment[]
   pointJournal        PointJournal[]
   conferencias        PagamentoConferencia[]
+  atualizacoesTotem   AtualizacaoTotem[]
   catalogoConflitos   CatalogoConflito[]
   auditorias          Auditoria[]
 
@@ -245,6 +246,34 @@ model KioskRelease {
   createdAt   DateTime @default(now())
 
   @@map("kiosk_releases")
+}
+
+// O totem que se atualiza sozinho (25/12/2026): uma linha por totem e versão do app. Diz de quem é a
+// vez de sair do ar, quem já abriu a versão e em qual totem ela já funcionou. Regras em
+// `kiosk-release/atualizacao-totem.service.ts`. O índice "um por vez" (tenantId + versionCode onde a
+// situação é 'instalando') só existe na migration: o Prisma não descreve índice parcial.
+model AtualizacaoTotem {
+  id            String    @id @default(uuid())
+  tenantId      String
+  dispositivoId String
+  versionCode   Int
+  situacao      String // instalando (tem a vez) | instalada | falhou | esperando
+  // Quantas vezes tentou e não entrou.
+  tentativas    Int       @default(0)
+  autorizadaEm  DateTime?
+  instaladaEm   DateTime?
+  // A versão vendeu neste totem: os outros da loja podem receber.
+  aprovadaEm    DateTime?
+  detalhe       String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @default(now()) @updatedAt
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  dispositivo Dispositivo @relation(fields: [dispositivoId], references: [id], onDelete: Cascade)
+
+  @@unique([dispositivoId, versionCode])
+  @@index([tenantId, versionCode])
+  @@map("atualizacoes_totem")
 }
 
 // Build do totem para WINDOWS. Diferente do APK: é só DOWNLOAD (não há
@@ -714,7 +743,8 @@ model Dispositivo {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  tenant Tenant @relation(fields: [tenantId], references: [id])
+  tenant       Tenant             @relation(fields: [tenantId], references: [id])
+  atualizacoes AtualizacaoTotem[]
 
   @@index([tenantId])
   @@map("dispositivos")

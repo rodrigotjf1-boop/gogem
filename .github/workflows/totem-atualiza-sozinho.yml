@@ -1,0 +1,138 @@
+name: Totem atualiza sozinho (emulador)
+
+# O totem recebe versão nova sem ninguém na frente dele. Uma versão que saísse sem conseguir receber a seguinte só se
+# corrigiria com um computador na loja, totem por totem. Por isso toda versão do app (pubspec.yaml) e toda mudança na
+# atualização, na tela presa ou no projeto Android passam antes por um Android 11 no emulador: o que é provado está nos
+# passos de apps/kiosk/tool/prova-no-emulador.mjs.
+on:
+  pull_request:
+    paths:
+      - apps/kiosk/android/**
+      - apps/kiosk/lib/app.dart
+      - apps/kiosk/lib/core/kiosk/**
+      - apps/kiosk/lib/core/telemetria/**
+      - apps/kiosk/lib/data/update/**
+      - apps/kiosk/pubspec.lock
+      - apps/kiosk/pubspec.yaml
+      - apps/kiosk/tool/**
+      - .github/workflows/totem-atualiza-sozinho.yml
+  workflow_dispatch:
+
+# Só lê o repositório, sem guardar a credencial, com as ações presas pelo commit e o harden-runner anotando as conexões
+# (AG0: ver ci.yml).
+permissions:
+  contents: read
+
+concurrency:
+  group: totem-atualiza-sozinho-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apks:
+    name: Montar os APKs da prova
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/kiosk
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Mudou só o roteiro da prova: os APKs são os mesmos.
+      - name: APKs já montados deste mesmo código
+        id: guardados
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apks
+          key: >-
+            apks-da-prova-flutter-3.47.7-${{ hashFiles('apps/kiosk/android/**', 'apps/kiosk/assets/**',
+            'apps/kiosk/lib/**', 'apps/kiosk/pubspec.*', 'apps/kiosk/tool/*.kt', 'apps/kiosk/tool/preparar-android.sh',
+            'apps/kiosk/tool/prova-montar-apks.sh', 'packages/escpos/**', 'packages/payment/**') }}
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ steps.guardados.outputs.cache-hit != 'true' }}
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # A mesma versão exata do ci.yml e do build-apk.yml: provado = empacotado.
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        if: ${{ steps.guardados.outputs.cache-hit != 'true' }}
+        with:
+          channel: stable
+          flutter-version: 3.47.7
+
+      - name: Montar
+        if: ${{ steps.guardados.outputs.cache-hit != 'true' }}
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter create --platforms=android --org br.com.dms .
+          bash tool/prova-montar-apks.sh "$RUNNER_TEMP/apks"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apks-da-prova
+          path: ${{ runner.temp }}/apks
+          if-no-files-found: error
+          retention-days: 3
+
+  prova:
+    name: Provar no Android 11
+    needs: apks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apks-da-prova
+          path: ${{ runner.temp }}/apks
+
+      # Sem a virtualização liberada para o usuário do executor, o emulador leva mais de 10 minutos para ligar.
+      - name: Liberar a virtualização (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # O totem da loja: Android 11, 2 GB de memória, tela em pé de 1080 x 1920.
+      - name: Ligar o Android 11
+        run: |
+          IMAGEM='system-images;android-30;default;x86_64'
+          FERRAMENTAS="$ANDROID_HOME/cmdline-tools/latest/bin"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          (yes || true) | "$FERRAMENTAS/sdkmanager" --licenses > /dev/null
+          "$FERRAMENTAS/sdkmanager" --install platform-tools emulator "$IMAGEM" > /dev/null
+          echo no | "$FERRAMENTAS/avdmanager" create avd --name totem --package "$IMAGEM" --device pixel
+          mkdir -p "$RUNNER_TEMP/fotos"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd totem -memory 2048 -partition-size 4096 \
+            -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+            > "$RUNNER_TEMP/fotos/emulador.txt" 2>&1 &
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+
+      - name: Provar
+        run: node apps/kiosk/tool/prova-no-emulador.mjs "$RUNNER_TEMP/apks" "$RUNNER_TEMP/fotos"
+
+      - name: Guardar as fotos e o log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fotos-da-prova
+          path: ${{ runner.temp }}/fotos
+          retention-days: 14

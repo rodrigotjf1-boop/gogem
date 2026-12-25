@@ -45,7 +45,6 @@ No serviço **`gogem-api`** (EasyPanel):
    - `20260804000000_pix_charge` (PIX).
 2. **Variáveis de ambiente** (só o que usar):
    - `CORS_ORIGIN=https://app.gogem.com.br` (a API já libera `*.gogem.com.br`).
-   - `KIOSK_RELEASE_TOKEN=<segredo forte>` — habilita publicar releases do APK.
    - `GOGEM_PSP` / `MERCADOPAGO_ACCESS_TOKEN` — **não precisa**: o PIX é
      configurado por loja no admin (env é só fallback de dev).
 3. **Confirmação:** `GET https://api.gogem.com.br/api/v1/health` responde ok.
@@ -68,8 +67,7 @@ flutter build apk --release --split-per-abi \
 - Artefato: `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`.
 - **Confirmação:** instala e abre na tela de descanso (sem "sem conexão").
 
-> Depois do primeiro APK instalado, as próximas versões podem ir por
-> **auto-update** (§8) — sem reinstalar na mão.
+> Depois do primeiro APK instalado, as próximas versões chegam sozinhas (§8).
 
 ---
 
@@ -152,21 +150,76 @@ meio da transação → o totem cancela e volta ao descanso, sem pedido órfão.
 
 ---
 
-## 8. Auto-update do APK (opcional)
+## 8. Atualização do app
 
-Para não reinstalar na mão a cada versão.
+O totem procura versão nova a cada 30 minutos, baixa enquanto está na tela de
+descanso e instala quando ninguém está usando. O totem **preparado** (8.1) faz
+isso sozinho. No que não foi preparado, o Android pede um toque em **Instalar** a
+cada versão (8.3).
 
-1. **Admin → Auto atendimentos → Atualizações do totem**: cole o
-   `KIOSK_RELEASE_TOKEN` (§2), suba o `.apk`, informe versionCode/versionName →
-   **Publicar**.
-2. **Uma vez por totem**, liberar a instalação pelo próprio app:
-   `adb shell appops set br.com.dms.gogem_kiosk REQUEST_INSTALL_PACKAGES allow`.
-3. **Totem comum (o caso da loja):** o Android pede confirmação. Ela aparece **ao
-   ligar o totem** ou em **Painel do totem → ATUALIZAR O APP**: toque em
-   **Instalar**. Se ninguém tocar, ela some em 2 minutos e o totem volta a vender.
-   Versão marcada como **obrigatória** também pede na tela de descanso.
-4. **Totem device owner:** instala sem perguntar, na tela de descanso (a cada 3h).
-5. Nos dois casos, a instalação nunca entra com um cliente no meio do pedido.
+### 8.1 Preparar o totem para atualizar sozinho (uma vez por totem)
+
+O Android só instala sem perguntar quando o app é o **dono do aparelho** (device
+owner). Com esse papel, a tela também fica presa no GoGeM, sem a saída
+"Voltar + Visão geral".
+
+Você precisa de um computador na rede da loja com o `adb` e o Git Bash, do APK
+da loja (artifact `gogem-totem-apk-producao`, versão 0.6.14 ou mais nova) e do
+totem ligado, sem cliente, com a depuração já liberada para esse computador.
+
+1. Na pasta `apps/kiosk`, com o IP do totem:
+   ```bash
+   bash tool/totem-dono-do-aparelho.sh 192.168.0.17 app-release.apk
+   ```
+   O roteiro confere o modelo do aparelho, instala o APK por cima, dá o papel ao
+   GoGeM e espera o totem voltar. Pareamento, vendas e a permissão da impressora
+   continuam. Pode repetir.
+2. **Confirmação:** a última linha é `PRONTO: este totem passa a atualizar
+   sozinho.` No totem, **Painel → Atualização** diz "em dia · atualiza sozinho".
+
+Se ele parar, o motivo vem escrito depois de `PAROU:`. Se o aparelho tiver uma
+conta cadastrada (do Google, por exemplo), remova em **Configurações do
+Android → Contas** e rode de novo.
+
+### 8.2 Publicar uma versão
+
+1. Gere o APK em **Actions → Build APK (totem)**, perfil `producao`. O número
+   depois do `+` na `version` do `apps/kiosk/pubspec.yaml` tem de ser maior que o
+   da versão anterior.
+2. **Console da Distribuição → Versões**: suba o `.apk`, informe a versão e o
+   code → **Publicar**. A publicação confere o arquivo: recusa o APK de teste, o
+   da Google Play e o que não é a versão digitada.
+3. Em cada loja atualiza **um totem por vez**, e os outros só depois de o
+   primeiro **vender** com a versão nova. Se em 3 dias ele não vender, mas estiver
+   ligado e com a impressora pronta, os outros seguem. **Liberar para todos**
+   dispensa essa espera.
+4. **Versão de cada totem**, na mesma tela, mostra quem já recebeu e o que falta
+   nos outros.
+5. A versão saiu com defeito? **Pausar**: quem ainda não instalou deixa de
+   receber. O Android não volta para uma versão menor, então quem já instalou só
+   se corrige com uma versão mais nova.
+
+Um totem que não voltou da atualização segura os outros da loja, e a tela diz
+qual foi. Para liberar sem ele, desative-o em **Admin → Auto atendimentos** ou
+publique uma versão mais nova.
+
+### 8.3 Totem sem o preparo
+
+Uma vez por totem, libere a instalação pelo próprio app:
+`adb shell appops set br.com.dms.gogem_kiosk REQUEST_INSTALL_PACKAGES allow`.
+
+A pergunta do Android aparece **ao ligar o totem** ou em **Painel do totem →
+ATUALIZAR O APP**: toque em **Instalar**. Se ninguém tocar, ela some em 2 minutos
+e o totem volta a vender.
+
+### 8.4 Mexer no aparelho e devolver
+
+- **Painel do totem → SAIR DO MODO KIOSK** solta a tela e abre as Configurações
+  do Android (rede, som, impressora). O botão **Início** volta para o totem, que
+  prende a tela de novo.
+- **Painel do totem → DEVOLVER O APARELHO** tira o papel de dono. Faça isto antes
+  de desinstalar o app ou de dar outro uso ao aparelho: o Android não desinstala
+  nem limpa o dono do aparelho, e só o próprio app consegue devolver.
 
 ---
 
@@ -182,6 +235,7 @@ clique). Aplica no próximo sync do totem.
 
 - [ ] `gogem-api` no ar, migrations aplicadas.
 - [ ] APK instalado e **pareado** (sincroniza o cardápio).
+- [ ] Totem preparado para atualizar sozinho (§8.1).
 - [ ] Catálogo com produtos e fotos (Regem importado, se usar).
 - [ ] PIX: "Conexão ok" + QR aparece no totem (ou sandbox aprovando).
 - [ ] Cartão (se usar): IDH ativado + crédito/débito concluindo no pinpad.

@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
@@ -14,9 +13,9 @@ import '../api/gogem_api.dart';
 import '../catalog/catalog_sync.dart';
 import 'play_updater.dart';
 
-/// Como este aparelho instala uma versão nova (canal `gogem/updater`).
+/// Como este aparelho recebe uma versão nova (canal `gogem/updater`).
 enum ModoInstalacao {
-  /// Device Owner: instala sem perguntar.
+  /// Dono do aparelho (device owner): instala sem perguntar.
   silencioso,
 
   /// O Android mostra a confirmação na tela e alguém precisa tocar em Instalar.
@@ -24,6 +23,9 @@ enum ModoInstalacao {
 
   /// Falta liberar "instalar apps desconhecidos" para o GoGeM.
   semPermissao,
+
+  /// Instalado pela Google Play: é ela quem atualiza.
+  play,
 
   /// Sem o canal nativo (teste, desktop, build antigo).
   indisponivel,
@@ -36,47 +38,32 @@ ModoInstalacao modoInstalacaoDe(String? valor) => switch (valor) {
       _ => ModoInstalacao.indisponivel,
     };
 
-/// De onde veio o pedido de atualizar.
-enum MomentoDaAtualizacao { abertura, descanso, painel }
+/// O que o Android respondeu, quando não deu erro.
+enum DesfechoDaInstalacao {
+  instalada,
 
-/// Instala agora? A confirmação do Android cobre a tela, então ela não aparece
-/// para o cliente na tela de descanso: sai ao ligar o totem (quem ligou está
-/// ali) ou pelo painel. A versão marcada como obrigatória é a exceção.
-@visibleForTesting
-bool deveInstalarAgora({
-  required bool obrigatoria,
-  required ModoInstalacao modo,
-  required MomentoDaAtualizacao momento,
-}) =>
-    switch (modo) {
-      ModoInstalacao.semPermissao || ModoInstalacao.indisponivel => false,
-      ModoInstalacao.silencioso =>
-        momento != MomentoDaAtualizacao.abertura || obrigatoria,
-      ModoInstalacao.confirmacao =>
-        momento != MomentoDaAtualizacao.descanso || obrigatoria,
-    };
+  /// A pessoa tocou em Cancelar.
+  cancelada,
 
-/// Auto-update do APK do totem.
-///
-/// Fluxo: consulta `GET /kiosk/latest`, compara com o versionCode instalado; se
-/// houver versão nova e for a hora (`deveInstalarAgora`), baixa o APK, confere o
-/// `sha256` e chama a instalação nativa (canal `gogem/updater` →
-/// PackageInstaller). O cliente nunca é interrompido: o `ocioso` é conferido
-/// depois do download, que pode levar minutos.
+  /// Ninguém tocou em Instalar.
+  expirou,
+}
+
+/// COMO atualizar o app do totem: consultar `GET /kiosk/latest`, baixar o APK, conferir a soma e
+/// entregar ao Android. QUANDO fazer cada coisa é com o `AtualizacaoNotifier` (atualizacao.dart).
 class Updater {
-  Updater(this._api);
+  Updater(this._api, {Future<Directory> Function()? pasta})
+      : _pasta = pasta ?? getTemporaryDirectory;
   final GogemApi _api;
+
+  /// Onde o APK baixado espera a hora de entrar (o teste usa a dele).
+  final Future<Directory> Function() _pasta;
 
   static const MethodChannel _canal = MethodChannel('gogem/updater');
 
-  /// Tentativas de consultar a versão ao ligar: a rede do totem pode subir
-  /// depois do app.
-  static const int _tentativasNaAbertura = 3;
-
-  /// Auto-update PRÓPRIO (baixa o APK e instala). Ligado por padrão (builds de
-  /// sideload). Nos builds distribuídos pela **Google Play** sai com
-  /// `--dart-define=GOGEM_SELF_UPDATE=false` — quem atualiza é o Play, e o
-  /// install próprio falharia por assinatura diferente (Play App Signing).
+  /// Atualizador PRÓPRIO (baixa o APK e instala). Ligado por padrão (instalação direta). Nos builds
+  /// distribuídos pela **Google Play** sai com `--dart-define=GOGEM_SELF_UPDATE=false`: quem
+  /// atualiza é a Play, e a instalação própria falharia por assinatura diferente (Play App Signing).
   static const bool _selfUpdate =
       bool.fromEnvironment('GOGEM_SELF_UPDATE', defaultValue: true);
 
@@ -94,6 +81,7 @@ class Updater {
   }
 
   Future<ModoInstalacao> modoInstalacao() async {
+    if (!_selfUpdate) return ModoInstalacao.play;
     try {
       return modoInstalacaoDe(
           await _canal.invokeMethod<String>('modoInstalacao'));
@@ -104,29 +92,19 @@ class Updater {
     }
   }
 
-  /// Baixa o APK, confere o sha256 e dispara a instalação nativa (só Android).
-  /// Com `ocioso` falso depois do download, não instala: o arquivo fica guardado
-  /// para a próxima vez.
-  Future<void> baixarEInstalar(KioskRelease r, {bool Function()? ocioso}) async {
-    if (!Platform.isAndroid) return;
-    final arquivo = await _baixar(r);
-    if (ocioso != null && !ocioso()) {
-      debugPrint('[updater] há cliente no totem: instalação fica para depois');
-      return;
-    }
-    await _canal.invokeMethod<void>('installApk', {'path': arquivo.path});
-  }
+  Future<void> conferirNaPlay() => PlayUpdater.verificarEPrompt();
 
-  /// Baixa direto para o disco (o APK tem 44 MB e o totem tem pouca memória) e
-  /// reaproveita o que já foi baixado e conferido.
-  Future<File> _baixar(KioskRelease r) async {
-    final dir = await getTemporaryDirectory();
+  /// Baixa direto para o disco (o APK tem 45 MB e o totem tem pouca memória) e reaproveita o que já
+  /// foi baixado e conferido. Sem a soma publicada não há o que conferir: recusa.
+  Future<File> baixar(KioskRelease r) async {
+    final esperado = r.sha256.toLowerCase();
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(esperado)) {
+      throw Exception('a versão foi publicada sem a soma do arquivo');
+    }
+    final dir = await _pasta();
     final destino = File(p.join(dir.path, 'gogem-${r.versionCode}.apk'));
     await _apagarBaixados(dir, manter: p.basename(destino.path));
-    final esperado = r.sha256.toLowerCase();
-    if (esperado.isNotEmpty &&
-        await destino.exists() &&
-        await _resumoDe(destino.path) == esperado) {
+    if (await destino.exists() && await _resumoDe(destino.path) == esperado) {
       return destino;
     }
     final parcial = File('${destino.path}.parcial');
@@ -136,7 +114,7 @@ class Updater {
           .send(http.Request('GET', Uri.parse(r.apkUrl)))
           .timeout(const Duration(seconds: 30));
       if (res.statusCode != 200) {
-        throw Exception('download da atualização falhou (${res.statusCode})');
+        throw Exception('o download respondeu ${res.statusCode}');
       }
       await res.stream
           .timeout(const Duration(seconds: 60))
@@ -144,14 +122,30 @@ class Updater {
     } finally {
       cliente.close();
     }
-    if (esperado.isNotEmpty && await _resumoDe(parcial.path) != esperado) {
+    if (await _resumoDe(parcial.path) != esperado) {
       await parcial.delete();
-      throw Exception('sha256 não confere — atualização descartada');
+      throw Exception('o arquivo baixado não confere com o publicado');
     }
     return parcial.rename(destino.path);
   }
 
-  /// Fora da thread da tela: 44 MB travariam a animação do totem.
+  /// Entrega o APK ao Android. Quando dá certo, o app é fechado antes da resposta e volta na versão
+  /// nova; ela só chega aqui se não trocou. Lança com o motivo quando o Android (ou a conferência
+  /// do arquivo, na MainActivity) recusa.
+  Future<DesfechoDaInstalacao> instalar(KioskRelease r, File apk) async {
+    final desfecho = await _canal.invokeMethod<String>(
+        'installApk', {'path': apk.path, 'versionCode': r.versionCode});
+    return switch (desfecho) {
+      'cancelada' => DesfechoDaInstalacao.cancelada,
+      'expirou' => DesfechoDaInstalacao.expirou,
+      _ => DesfechoDaInstalacao.instalada,
+    };
+  }
+
+  /// Já está na versão publicada: os arquivos baixados não servem mais.
+  Future<void> apagarBaixados() async => _apagarBaixados(await _pasta());
+
+  /// Fora da thread da tela: 45 MB travariam a animação do totem.
   static Future<String> _resumoDe(String caminho) => Isolate.run(() async {
         final d = await sha256.bind(File(caminho).openRead()).first;
         return d.toString();
@@ -166,86 +160,6 @@ class Updater {
         await e.delete();
       }
     }
-  }
-
-  /// Tela de descanso (a cada 3h). Nunca lança (não pode derrubar o totem) — em
-  /// erro, tenta de novo na próxima janela.
-  Future<void> verificarEAtualizar({bool Function()? ocioso}) async {
-    if (!_selfUpdate) return PlayUpdater.verificarEPrompt(); // canal Play
-    try {
-      final r = await checar();
-      if (r == null) return;
-      await _aplicar(r, MomentoDaAtualizacao.descanso, ocioso);
-    } catch (e) {
-      debugPrint('[updater] falhou: $e');
-    }
-  }
-
-  /// Ao ligar o totem. Device Owner aplica já só a obrigatória (a outra segue no
-  /// ciclo do descanso); nos demais é o momento de pedir a confirmação de
-  /// qualquer versão nova. Nunca lança.
-  Future<void> verificarObrigatorio({bool Function()? ocioso}) async {
-    if (!_selfUpdate) return PlayUpdater.verificarEPrompt(); // canal Play
-    try {
-      final r = await _checarNaAbertura();
-      if (r == null) {
-        if (Platform.isAndroid) {
-          await _apagarBaixados(await getTemporaryDirectory());
-        }
-        return;
-      }
-      await _aplicar(r, MomentoDaAtualizacao.abertura, ocioso);
-    } catch (e) {
-      debugPrint('[updater] na abertura falhou: $e');
-    }
-  }
-
-  Future<KioskRelease?> _checarNaAbertura() async {
-    for (var tentativa = 1;; tentativa++) {
-      try {
-        return await checar();
-      } catch (e) {
-        if (tentativa >= _tentativasNaAbertura) rethrow;
-        debugPrint('[updater] sem resposta ($tentativa): $e');
-        await Future<void>.delayed(const Duration(minutes: 1));
-      }
-    }
-  }
-
-  Future<void> _aplicar(KioskRelease r, MomentoDaAtualizacao momento,
-      bool Function()? ocioso) async {
-    final modo = await modoInstalacao();
-    if (deveInstalarAgora(
-        obrigatoria: r.obrigatorio, modo: modo, momento: momento)) {
-      await baixarEInstalar(r, ocioso: ocioso);
-    } else {
-      debugPrint('[updater] ${r.versionName} disponível, sem instalar agora '
-          '(${modo.name}, ${momento.name})');
-    }
-  }
-
-  /// Botão do painel do totem. Devolve a frase para o operador.
-  Future<String> atualizarAgora() async {
-    if (!_selfUpdate) {
-      await PlayUpdater.verificarEPrompt();
-      return 'conferido na Google Play';
-    }
-    final r = await checar();
-    if (r == null) return 'já está na versão mais nova';
-    final modo = await modoInstalacao();
-    if (modo == ModoInstalacao.semPermissao) {
-      return 'libere "instalar apps desconhecidos" para o GoGeM';
-    }
-    if (!deveInstalarAgora(
-        obrigatoria: r.obrigatorio,
-        modo: modo,
-        momento: MomentoDaAtualizacao.painel)) {
-      return 'este aparelho não instala pelo app';
-    }
-    await baixarEInstalar(r);
-    return modo == ModoInstalacao.silencioso
-        ? 'instalando a ${r.versionName}'
-        : 'toque em Instalar na tela (${r.versionName})';
   }
 }
 

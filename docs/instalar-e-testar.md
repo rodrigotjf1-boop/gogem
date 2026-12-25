@@ -74,9 +74,11 @@ Na aba **Actions** do GitHub → workflow **"Build APK (totem)"** → **Run work
 - `api_url`: `https://api.gogem.com.br/api/v1`
 - `dev_jwt`: **deixe VAZIO** (o totem pareia no 1º boot — §5). *(Só preencha com
   um JWT de gestor se quiser pular o pareamento num teste de dev.)*
+- `perfil`: `producao` para o totem da loja; `teste` só para um celular (nele o
+  cartão aprova sozinho).
 
-Ao terminar, baixe o artifact **`gogem-totem-apk`**. Os Tinker Board S são
-**ARM 32-bit** → use o **`app-armeabi-v7a-release.apk`**.
+Ao terminar, baixe o artifact **`gogem-totem-apk-producao`**: dentro dele, o
+`app-release.apk` serve para aparelho de 32 e de 64 bits.
 
 ---
 

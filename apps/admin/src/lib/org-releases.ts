@@ -4,7 +4,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { orgGet, orgPost } from '@/lib/org-api';
+import { orgGet, orgPatch, orgPost } from '@/lib/org-api';
 
 /**
  * Releases do APK do totem (auto-update) — visão do Console da Distribuição.
@@ -52,6 +52,46 @@ export function usePublicarRelease() {
       return orgPost<KioskRelease, FormData>('/kiosk/releases', form);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['org-kiosk-releases'] }),
+  });
+}
+
+/** Pausa ou retoma uma versão (`ativo`), ou a libera para todos (`obrigatorio`). */
+export function useMudarRelease() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      versionCode,
+      ...mudanca
+    }: {
+      versionCode: number;
+      ativo?: boolean;
+      obrigatorio?: boolean;
+    }) => orgPatch<KioskRelease>(`/kiosk/releases/${versionCode}`, mudanca),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['org-kiosk-releases'] }),
+  });
+}
+
+/** Um totem de qualquer loja e a versão dele, pelo último sinal de vida. */
+export interface TotemNaVersao {
+  id: string;
+  nome: string;
+  loja: string;
+  ultimoSinal: string | null;
+  /** "0.6.14+45". */
+  appVersao: string | null;
+  /** silencioso | confirmacao | sem_permissao | play. `null` = app anterior ao 0.6.14. */
+  modo: string | null;
+  /** em_dia | disponivel | baixando | pronta | instalando | falhou */
+  situacao: string | null;
+  detalhe: string | null;
+}
+
+export function useTotens(): UseQueryResult<TotemNaVersao[]> {
+  return useQuery({
+    queryKey: ['org-kiosk-totens'],
+    queryFn: () => orgGet<TotemNaVersao[]>('/kiosk/totens'),
+    refetchInterval: 30_000,
+    retry: false,
   });
 }
 
