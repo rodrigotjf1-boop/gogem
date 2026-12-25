@@ -10,15 +10,15 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { DeviceCtx } from '../auth/device-ctx.decorator';
 import { DeviceTokenGuard } from '../auth/device-token.guard';
 import type { DeviceUser } from '../auth/device-token.guard';
-import {
-  CancelamentoService,
-  PRAZO_ESTORNO_TOTEM_MS,
-} from './cancelamento.service';
+import { PRAZO_ESTORNO_TOTEM_MS } from './cancelamento.service';
+import { ConferenciaService } from './conferencia.service';
 import { CriarPixDto } from './dto/criar-pix.dto';
 import { EstornoTotemDto } from './dto/estorno-totem.dto';
+import { LIMITE_DA_CONSULTA } from './limite-da-consulta';
 import { PagamentosService } from './pagamentos.service';
 import { PointService } from './point.service';
 
@@ -33,12 +33,13 @@ export class PagamentosController {
   constructor(
     private readonly service: PagamentosService,
     private readonly point: PointService,
-    private readonly cancelamento: CancelamentoService,
+    private readonly conferencia: ConferenciaService,
   ) {}
 
   // F10: status do pagamento por orderId (uuid do pedido) — o totem usa no boot
   // pra reconciliar pendências (pagou mas não sincronizou?). Checa Point e PIX.
   @Get('status/:orderId')
+  @Throttle(LIMITE_DA_CONSULTA)
   @UseGuards(DeviceTokenGuard)
   async statusPorOrder(@Param('orderId') orderId: string) {
     const point = await this.point.statusPorOrder(orderId);
@@ -60,20 +61,15 @@ export class PagamentosController {
       'Estorna o pagamento aprovado de um pedido do totem e registra o motivo no relatório.',
   })
   estornar(@DeviceCtx() ctx: DeviceUser, @Body() dto: EstornoTotemDto) {
-    return this.cancelamento.estornarPorOrder(
-      dto.orderId,
-      dto.motivo,
-      'totem',
-      {
-        prazoMs: PRAZO_ESTORNO_TOTEM_MS,
-        etapa: dto.etapa,
-        registro: {
-          dispositivoId: ctx.deviceId,
-          senha: dto.senha ?? null,
-          itens: dto.itens,
-        },
+    return this.conferencia.estornarPeloTotem(dto.orderId, dto.motivo, {
+      prazoMs: PRAZO_ESTORNO_TOTEM_MS,
+      etapa: dto.etapa,
+      registro: {
+        dispositivoId: ctx.deviceId,
+        senha: dto.senha ?? null,
+        itens: dto.itens,
       },
-    );
+    });
   }
 
   @Post('pix')
@@ -83,6 +79,7 @@ export class PagamentosController {
   }
 
   @Get('pix/:id')
+  @Throttle(LIMITE_DA_CONSULTA)
   @UseGuards(DeviceTokenGuard)
   status(@Param('id') id: string) {
     return this.service.statusPix(id);

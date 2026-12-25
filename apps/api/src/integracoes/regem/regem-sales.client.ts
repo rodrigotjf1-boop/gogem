@@ -154,6 +154,23 @@ function recusaDefinitiva(status: number, corpo: string): boolean {
   );
 }
 
+/**
+ * O 503 é do próprio Regem (integração parada, sem as chaves do DMS ID)? A venda ouviria o mesmo. O do
+ * proxy não vem neste formato.
+ */
+function regemDizQueNaoAtende(status: number, corpo: string): boolean {
+  if (status !== 503) return false;
+  try {
+    const b = JSON.parse(corpo) as {
+      statusCode?: unknown;
+      status?: unknown;
+    } | null;
+    return b?.statusCode === 503 || b?.status === 503;
+  } catch {
+    return false;
+  }
+}
+
 /** O `code` que o Regem manda em algumas recusas (nulo quando não manda). */
 function codigoDoRegem(corpo: string): string | null {
   try {
@@ -252,14 +269,17 @@ export type RegemConferenciaDaVenda =
 
 const NAO_SE_SABE: RegemConferenciaDaVenda = { situacao: 'nao_se_sabe' };
 
-/** O que o proxy da hospedagem responde quando não há Regem atrás dele (no meio de um deploy). */
-const SEM_REGEM_ATRAS = new Set([502, 503, 504]);
-
 /** Timeout padrão da requisição ao Regem (ms). */
 const FETCH_TIMEOUT_MS = 15_000;
 
 /** Prazo da conferência: o cliente já tocou em "pagar", e ela não pode segurar a venda. */
 const CONFERIR_TIMEOUT_MS = 3_500;
+
+/**
+ * Da conferência até a venda o cliente ainda paga (a maquininha espera 2 min; o PIX, 5). A credencial
+ * que vencesse nesse meio deixaria o cliente pago e a cozinha sem o pedido.
+ */
+const ATE_A_VENDA_MS = 6 * 60_000;
 
 /**
  * Prazo da VENDA paga (ms). Com NFC-e o Regem só responde depois da nota: até ~12 s na
@@ -330,6 +350,7 @@ export class RegemSalesClient {
         metodo: 'POST',
         corpo: body,
         prazoMs: CONFERIR_TIMEOUT_MS,
+        tokenValePorMs: ATE_A_VENDA_MS,
         rotulo: 'a conferência da venda',
         // Rota nova: um 403 aqui diz "ainda não liberada", e não "o token caiu" — marcar a recusa
         // seguraria as vendas.
@@ -338,7 +359,16 @@ export class RegemSalesClient {
     } catch (e) {
       return await this.semResposta(cfg, e);
     }
-    if (SEM_REGEM_ATRAS.has(res.status)) {
+    if (res.status >= 500) {
+      const corpo = await res.text().catch(() => '');
+      if (regemDizQueNaoAtende(res.status, corpo)) {
+        return {
+          situacao: 'indisponivel',
+          mensagem: `O Regem respondeu 503: ${mensagemDoRegem(corpo)}`,
+        };
+      }
+      // Quem respondeu pode nem ser o Regem: com ele fora do ar, falam por ele o proxy da hospedagem
+      // (502 a 504) e a Cloudflare (520 a 530).
       return await this.semResposta(
         cfg,
         new Error(`O Regem respondeu ${res.status}`),

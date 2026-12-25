@@ -305,24 +305,33 @@ describe('CancelamentoService', () => {
       expect(gw.reembolsar).not.toHaveBeenCalled();
     });
 
-    it('o totem e o painel continuam pedindo na hora, com recusa antes ou não', async () => {
-      const { service, prisma, gw, conferencia } = makeService();
-      prisma.pedido.findFirst.mockResolvedValue({
-        ...PEDIDO,
-        status: 'cancelado',
-      });
-      prisma.pointPayment.findFirst.mockResolvedValue({
-        ...point,
-        createdAt: new Date(),
-      });
-      conferencia.recusaDoEstorno.mockResolvedValue('com_uma_pessoa');
-      gw.reembolsar.mockResolvedValue({ refundId: 'R', status: 'approved' });
+    // O totem repete o pedido quando a resposta se perdeu: a esta altura o balcão já pode ter devolvido.
+    it.each([
+      ['admin', 'com_uma_pessoa', true],
+      ['totem', 'com_uma_pessoa', false],
+      ['totem', 'recusado', true],
+    ])(
+      'depois de uma recusa (%s, %s): pede de novo ao Mercado Pago? %s',
+      async (origem, recusa, pede) => {
+        const { service, prisma, gw, conferencia } = makeService();
+        prisma.pedido.findFirst.mockResolvedValue({
+          ...PEDIDO,
+          status: 'cancelado',
+        });
+        prisma.pointPayment.findFirst.mockResolvedValue({
+          ...point,
+          createdAt: new Date(),
+        });
+        conferencia.recusaDoEstorno.mockResolvedValue(recusa);
+        gw.reembolsar.mockResolvedValue({ refundId: 'R', status: 'approved' });
 
-      await service.cancelarPorId('ped1', 'x', 'admin');
-      await service.estornarPorOrder('idem1', 'x', 'totem');
+        const r = await service.estornarPorOrder('idem1', 'x', origem);
 
-      expect(gw.reembolsar).toHaveBeenCalledTimes(2);
-    });
+        expect(gw.reembolsar).toHaveBeenCalledTimes(pede ? 1 : 0);
+        expect(r.estorno.feito).toBe(pede);
+        expect(r.estorno.situacao).toBe(pede ? 'feito' : 'negado');
+      },
+    );
   });
 
   // Antes isto dizia "falhou, devolva no balcão" com o pedido de estorno a caminho do cartão: o

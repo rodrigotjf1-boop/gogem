@@ -779,6 +779,45 @@ describe('VendasService.conferirVendaTotem — antes de cobrar', () => {
     }
   });
 
+  // O totem espera 15 s e, sem resposta, cobra: a resposta tem de sair antes.
+  it('o Regem se arrasta → responde "não cobre" a tempo, sem esperar nem o aviso à DMS', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, regem, conferencia } = makeService();
+      regem.conferirVenda.mockReturnValue(new Promise(() => undefined));
+      conferencia.alertar.mockReturnValue(new Promise(() => undefined));
+      const resposta = service.conferirVendaTotem(CTX, pedido());
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await resposta).toEqual({
+        confere: false,
+        motivo: expect.stringContaining('nada foi cobrado'),
+        tentarDeNovo: true,
+      });
+      expect(conferencia.alertar).toHaveBeenCalledTimes(1);
+      expect(conferencia.alertar.mock.calls[0][0]).toMatchObject({
+        mensagem: expect.stringContaining('passou do prazo'),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('respondeu a tempo → o relógio do prazo é desligado', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, regem } = makeService();
+      await service.conferirVendaTotem(CTX, pedido());
+      expect(vi.getTimerCount()).toBe(0);
+      regem.conferirVenda.mockRejectedValue(new Error('defeito'));
+      await expect(service.conferirVendaTotem(CTX, pedido())).rejects.toThrow(
+        'defeito',
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('o cupom fiscal não sairia → não cobra cartão nem PIX, e o pedido pago no caixa segue', async () => {
     vi.useFakeTimers();
     try {

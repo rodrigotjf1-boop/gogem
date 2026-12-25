@@ -13,6 +13,8 @@ import {
   CancelamentoService,
   emReais,
   type EstornoDaRotina,
+  type EstornoPorOrderOpcoes,
+  type EstornoResultado,
 } from './cancelamento.service';
 import {
   ConferenciaRegistro,
@@ -232,13 +234,9 @@ export class ConferenciaService implements OnModuleInit, OnModuleDestroy {
     if (desistiu) return this.devolver(c);
 
     // O totem recebeu o "aprovado": a venda é dele, e ainda pode chegar.
-    const totem = c.dispositivoId
-      ? await this.prisma.dispositivo.findFirst({
-          where: { id: c.dispositivoId },
-          select: { apiBase: true },
-        })
-      : null;
-    if (totem?.apiBase) return this.registro.encerrar(c, 'com_a_loja');
+    if (await this.vendeNoServidorDaLoja(c)) {
+      return this.registro.encerrar(c, 'com_a_loja');
+    }
 
     const desde = Date.now() - (c.avisadoEm ?? c.createdAt).getTime();
     if (desde < AVISAR_APOS_MS) {
@@ -252,6 +250,16 @@ export class ConferenciaService implements OnModuleInit, OnModuleDestroy {
       : this.registro.adiar(c, desde < 2 * HORA ? 10 * MIN : HORA, {
           alertadoEm,
         });
+  }
+
+  /** A venda deste totem mora no Regem da loja, que a nuvem não enxerga? */
+  private async vendeNoServidorDaLoja(c: Conferencia): Promise<boolean> {
+    if (!c.dispositivoId) return false;
+    const totem = await this.prisma.dispositivo.findFirst({
+      where: { id: c.dispositivoId },
+      select: { apiBase: true },
+    });
+    return !!totem?.apiBase;
   }
 
   private async avisarPagoSemVenda(
@@ -319,18 +327,24 @@ export class ConferenciaService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async contarDevolucao(c: Conferencia, motivo: string): Promise<void> {
-    const valor = emReais(c.amountCents);
     await this.registro.alertar({
       orderId: c.orderId,
       dispositivoId: c.dispositivoId,
       nivel: 'aviso',
-      mensagem: `Pagamento de ${valor} sem pedido no totem: devolvido ao cliente pelo Mercado Pago`,
+      mensagem: `Pagamento de ${emReais(c.amountCents)} sem pedido no totem: devolvido ao cliente pelo Mercado Pago`,
       detalhe: { meio: c.meio, motivo },
     });
+    await this.contarAoBalcaoQueVolta(c, motivo);
+  }
+
+  private async contarAoBalcaoQueVolta(
+    c: Conferencia,
+    motivo: string,
+  ): Promise<void> {
     await this.contarAoBalcao(
       c,
       'devolvido',
-      `Pago no totem (${valor}) e sem pedido: ${motivo}. O valor volta ao cliente pelo Mercado Pago — não devolva no caixa.`.slice(
+      `Pago no totem (${emReais(c.amountCents)}) e sem pedido: ${motivo}. O valor volta ao cliente pelo Mercado Pago — não devolva no caixa.`.slice(
         0,
         500,
       ),
@@ -386,6 +400,54 @@ export class ConferenciaService implements OnModuleInit, OnModuleDestroy {
   }
 
   // ─── O estorno ────────────────────────────────────────────────────────────
+
+  /**
+   * O TOTEM pede de volta o dinheiro da compra que não se concluiu, com o cliente na frente dele. A
+   * venda que o Regem recusou não existe lá: sem o aviso em "Cupons", o cliente chega ao balcão com o
+   * papel na mão e ninguém acha o pedido.
+   */
+  async estornarPeloTotem(
+    orderId: string,
+    motivo: string,
+    opcoes: EstornoPorOrderOpcoes = {},
+  ): Promise<{ pedidoId: string | null; estorno: EstornoResultado }> {
+    const r = await this.cancelamento.estornarPorOrder(
+      orderId,
+      motivo,
+      'totem',
+      opcoes,
+    );
+    // A tela do cliente não espera o aviso.
+    void this.contarEstornoDoTotem(orderId, motivo, r.estorno).catch(
+      (e: unknown) =>
+        this.logger.warn(
+          `Estorno do pedido ${orderId} sem aviso ao balcão: ${e instanceof Error ? e.message : String(e)}`,
+        ),
+    );
+    return r;
+  }
+
+  private async contarEstornoDoTotem(
+    orderId: string,
+    motivo: string,
+    estorno: EstornoResultado,
+  ): Promise<void> {
+    // Nada foi cobrado por aqui: não há o que contar.
+    if (!estorno.feito && estorno.situacao !== 'negado') return;
+    const c = await this.prisma.pagamentoConferencia.findFirst({
+      where: { orderId },
+    });
+    if (!c || (await this.vendeNoServidorDaLoja(c))) return;
+    // Quem devolve é o balcão, tenha a venda existido no Regem ou não.
+    if (!estorno.feito) return this.contarRecusa(c, 'com_uma_pessoa');
+    const pedido = await this.prisma.pedido.findFirst({
+      where: { idempotencyKey: orderId },
+      select: { regemComandaId: true },
+    });
+    // A venda existe no Regem: é por ela que o balcão acha o cliente.
+    if (pedido?.regemComandaId) return;
+    return this.contarAoBalcaoQueVolta(c, c.desistiuMotivo ?? motivo);
+  }
 
   private async repetirEstorno(c: Conferencia): Promise<void> {
     // Relê o pagamento antes: traz o número dele, se faltava, e vê se o dinheiro já voltou.

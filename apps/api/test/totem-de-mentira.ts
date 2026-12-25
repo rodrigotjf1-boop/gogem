@@ -147,9 +147,7 @@ export function lojaDeMentira() {
 
     /** O totem pede o estorno da venda que não se concluiu. */
     pedirEstorno(orderId: string, motivo = 'venda não concluída') {
-      return totem(() =>
-        cancelamento.estornarPorOrder(orderId, motivo, 'totem'),
-      );
+      return totem(() => rotina.estornarPeloTotem(orderId, motivo));
     },
 
     conferencia(orderId: string): Linha {

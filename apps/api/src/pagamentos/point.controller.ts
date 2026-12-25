@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { DeviceCtx } from '../auth/device-ctx.decorator';
 import { DeviceTokenGuard } from '../auth/device-token.guard';
 import type { DeviceUser } from '../auth/device-token.guard';
@@ -20,6 +21,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import { CancelarPointDto } from './dto/cancelar-point.dto';
 import { CriarPointDto } from './dto/criar-point.dto';
 import { CriarTesteDto, ModoPdvDto } from './dto/teste-point.dto';
+import { LIMITE_DA_CONSULTA } from './limite-da-consulta';
 import { PointTesteService } from './point-teste.service';
 import { PointService } from './point.service';
 
@@ -109,6 +111,7 @@ export class PointController {
   }
 
   @Get(':id')
+  @Throttle(LIMITE_DA_CONSULTA)
   @UseGuards(DeviceTokenGuard)
   status(@Param('id') id: string) {
     return this.service.status(id);
