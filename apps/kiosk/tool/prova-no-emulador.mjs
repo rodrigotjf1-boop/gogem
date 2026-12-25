@@ -25,6 +25,7 @@ mkdirSync(FOTOS, { recursive: true });
 const SERIAL = process.env.SERIAL ?? 'emulator-5554';
 const PACOTE = 'br.com.dms.gogem_kiosk';
 const TELA = `${PACOTE}/.MainActivity`;
+const MENU_DE_FABRICA = 'com.android.launcher3/.uioverrides.QuickstepLauncher';
 const PORTA = 8787; // o mesmo de prova-montar-apks.sh
 const PIN = '1234'; // idem
 const TOKEN = 'token-da-prova';
@@ -238,6 +239,18 @@ async function abertoEPreso(versao, segundos = 120) {
   return e;
 }
 
+/** O app morre sem ninguém tocar em nada, e tem de voltar preso. */
+async function cairEVoltar(como, versao, fechar = () => sh(`am crash ${PACOTE}`)) {
+  const { processo } = await estado();
+  await fechar();
+  await esperar('o processo novo', 60, async () => {
+    const agora = (await estado().catch(() => null))?.processo;
+    return agora && agora !== processo;
+  });
+  await abertoEPreso(versao);
+  conferir(true, como);
+}
+
 const sinalDa = (versao, modo) =>
   esperar(`o sinal de vida da ${versao}`, 90, () =>
     api.sinais.find(
@@ -339,11 +352,21 @@ async function prova() {
     });
 
   await passo('o roteiro da loja faz do GoGeM o dono do aparelho, e pode repetir', async () => {
+    // Como no aparelho recém-montado: o menu de fábrica segue aberto por baixo do totem.
+    await esperar('a tela solta', 20, async () => {
+      await sh('am task lock stop');
+      return (await estado()).trava === 'NONE';
+    });
+    await sh(`cmd package set-home-activity ${MENU_DE_FABRICA}`);
+    await sh('input keyevent KEYCODE_HOME');
+    await esperar('o menu de fábrica', 30, async () => (await estado()).naFrente === MENU_DE_FABRICA);
+
     for (const vez of ['primeira', 'segunda']) {
       const { stdout } = await roteiroDaLoja();
       console.log(stdout.replace(/^/gm, '    '));
       conferir(stdout.includes('PRONTO: este totem passa a atualizar sozinho.'), `${vez} vez`);
       await abertoEPreso(46);
+      if (vez === 'primeira') await cairEVoltar('o app quebrar, e o menu de fábrica não aparece', 46);
     }
     await sinalDa(46, 'silencioso');
   });
@@ -406,19 +429,8 @@ async function prova() {
   });
 
   await passo('o app fechado à força volta sozinho, preso', async () => {
-    let { processo } = await estado();
-    for (const [como, fechar] of [
-      ['instalar por cima pelo ADB', () => adb('install', '-r', apk('totem-48'))],
-      ['o app quebrar', () => sh(`am crash ${PACOTE}`)],
-    ]) {
-      await fechar();
-      await esperar('o processo novo', 60, async () => {
-        const agora = (await estado().catch(() => null))?.processo;
-        return agora && agora !== processo;
-      });
-      ({ processo } = await abertoEPreso(48));
-      conferir(true, como);
-    }
+    await cairEVoltar('instalar por cima pelo ADB', 48, () => adb('install', '-r', apk('totem-48')));
+    await cairEVoltar('o app quebrar', 48);
   });
 
   await passo('a manutenção solta a tela, e o botão Início prende de novo', async () => {

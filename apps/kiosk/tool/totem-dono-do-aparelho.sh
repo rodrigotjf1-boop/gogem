@@ -102,6 +102,14 @@ if [ -z "$dono" ]; then
   soltar || true
   no am force-stop "$PACOTE" > /dev/null
 fi
+
+# No aparelho que ainda não foi desligado desde a instalação, o menu de fábrica segue aberto por
+# baixo. Se o GoGeM cair, é ele que aparece, e com a tela presa nem o botão Início sai dali (ERR-087).
+telas_iniciais="$(no cmd package query-activities --brief \
+  -a android.intent.action.MAIN -c android.intent.category.HOME | grep -o '[A-Za-z0-9_.]*/' | tr -d /)"
+for p in $telas_iniciais; do
+  [ "$p" = "$PACOTE" ] || no am force-stop "$p" > /dev/null
+done
 no am start -a android.intent.action.MAIN -c android.intent.category.HOME > /dev/null
 
 echo "esperando o totem abrir"
