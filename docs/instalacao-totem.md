@@ -209,8 +209,21 @@ Uma vez por totem, libere a instalação pelo próprio app:
 `adb shell appops set br.com.dms.gogem_kiosk REQUEST_INSTALL_PACKAGES allow`.
 
 A pergunta do Android aparece **ao ligar o totem** ou em **Painel do totem →
-ATUALIZAR O APP**: toque em **Instalar**. Se ninguém tocar, ela some em 2 minutos
-e o totem volta a vender.
+ATUALIZAR O APP**: toque em **Instalar**. O totem fecha e abre sozinho na versão
+nova. Se ninguém tocar, a pergunta some em 2 minutos e o totem volta a vender na
+versão atual.
+
+**Totem ainda na 0.6.13 ou numa anterior:** atualize ao ligar, com a tela solta.
+
+1. Em "O app está fixado", toque em **Não, obrigado**.
+2. Em "Quer instalar uma atualização para este aplicativo?", toque em
+   **Instalar**.
+3. O totem volta na versão nova e pergunta de novo se fixa a tela: toque em
+   **Entendi**.
+
+Com a tela fixada no passo 1, o Android trava depois do Instalar e reinicia
+sozinho, o que leva 1 minuto ou mais. O totem volta na versão nova do mesmo jeito
+(ERR-087).
 
 ### 8.4 Mexer no aparelho e devolver
 

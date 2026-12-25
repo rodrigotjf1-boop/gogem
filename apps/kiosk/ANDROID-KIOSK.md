@@ -53,8 +53,13 @@ app.
 
 ## 4. Volta sozinho
 
-O GoGeM é a tela inicial: se ele quebra, o Android o abre de novo. Depois de uma versão nova, quem
-reabre é o próprio app (`AtualizacaoConcluida`).
+O GoGeM é a tela inicial: se ele quebra, o Android o abre de novo. Depois de uma versão nova é igual,
+e no dono do aparelho o próprio app também se abre (`AtualizacaoConcluida`): sem esse papel, o Android
+não deixa um app fechado abrir uma tela.
+
+A tela é solta antes da troca de versão (`soltarParaInstalar`). Com ela presa, a trava fica sem dono, o
+Android não consegue abrir mais nada e reinicia sozinho cerca de 1 minuto depois: era assim até a 0.6.13
+(ERR-087).
 
 ## 5. A prova
 

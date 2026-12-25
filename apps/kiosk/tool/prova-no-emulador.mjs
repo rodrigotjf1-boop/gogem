@@ -251,6 +251,10 @@ const sinalDa = (versao, modo) =>
 const tocarNoCanto = () => sh('for i in 1 2 3 4 5; do input tap 100 100; done');
 
 async function abrirPainel() {
+  // Com o totem ainda abrindo, os toques se perdem.
+  await esperar('a tela de descanso', 60, async () =>
+    (await naTela().catch(() => [])).some((n) => n.texto.startsWith('TOQUE PARA PEDIR')),
+  );
   await tocarNoCanto();
   const teclas = await esperar('o teclado do PIN', 60, async () => {
     const nos = await naTela().catch(() => []);
