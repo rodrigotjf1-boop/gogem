@@ -26,7 +26,8 @@ reenvia; a falha é só um aviso (se não chegar, nada quebra).
   "cliente": "Fulano",         // opcional
   "senhaPlataforma": "123",    // opcional (nº do pedido no totem)
   "totalCentavos": 3390,       // opcional (o Regem recalcula pelo preço do servidor)
-  "consumo": "local"           // comer aqui ("local") ou "viagem": MESA/VIAGEM na comanda da cozinha
+  "consumo": "local",          // comer aqui ("local") ou "viagem": MESA/VIAGEM na comanda da cozinha
+  "cpf": "00000000000"         // opcional: o que o cliente digitou no totem; a nota sai no caixa, e é daqui que ela o lê
 }
 ```
 Auth = `X-Sync-Token` (o mesmo do `/delivery/ingest`). Resposta: a senha é a do `displayId` do pedido (repetir o mesmo

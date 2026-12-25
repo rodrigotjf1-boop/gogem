@@ -1,6 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import { vi, type Mock } from 'vitest';
 import type { AuditoriaService } from '../src/auditoria/auditoria.service';
+import type { CatalogoPublicacaoService } from '../src/catalogo/catalogo-publicacao.service';
 import type { RegemConfigResolver } from '../src/integracoes/regem/regem-config.resolver';
 import type { RegemInboundService } from '../src/integracoes/regem/regem-inbound.service';
 import type { RegemSalesClient } from '../src/integracoes/regem/regem-sales.client';
@@ -80,7 +81,11 @@ export function lojaDeMentira() {
     registro,
     {
       atualizarCardapio: vi.fn().mockResolvedValue({ alterados: 0 }),
+      disponibilidadeSegueRegem: vi.fn().mockResolvedValue(true),
     } as unknown as RegemInboundService,
+    {
+      foraDaVenda: vi.fn().mockResolvedValue([]),
+    } as unknown as CatalogoPublicacaoService,
   );
   /** Uma API no ar. Na troca de versão são duas ao mesmo tempo, cada uma com a sua rotina. */
   const criarRotina = () =>

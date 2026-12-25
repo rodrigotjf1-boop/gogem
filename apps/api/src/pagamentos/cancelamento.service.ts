@@ -28,11 +28,14 @@ import { PspResolver } from './psp/psp-resolver';
 /** Detalhe do estorno (para o Regem imprimir a comanda / o admin exibir). */
 export interface EstornoResultado {
   /**
-   * true = o dinheiro volta pelo Mercado Pago (pedido aceito, ou o GoGeM repete o pedido sozinho
-   * até sair); false = dinheiro, sem pagamento eletrônico, ou RECUSADO — aí o balcão devolve.
+   * true = o dinheiro volta pelo Mercado Pago (pedido aceito, ou sem resposta e o GoGeM o repete até
+   * sair); false = dinheiro, sem pagamento eletrônico, ou recusado (ver `situacao`).
    */
   feito: boolean;
-  /** Em que pé está: `processando` = aceito ou sendo repetido; `negado` = o Mercado Pago recusou. */
+  /**
+   * Em que pé está. Com `feito: false`: `negado` = o Mercado Pago recusou e quem devolve é o balcão;
+   * `processando` = recusou agora e o GoGeM ainda tenta (só ao Regem): o balcão NÃO devolve.
+   */
   situacao?: SituacaoDoEstorno;
   /** credito | debito | voucher | pix | dinheiro | desconhecido. */
   meio: string;
@@ -67,6 +70,12 @@ export interface RegraCancelamento {
  */
 export const MSG_CANCELAMENTO_NO_REGEM =
   'Loja integrada ao Regem: o cancelamento é feito no Regem, que avisa o GoGeM para estornar o cartão/PIX.';
+
+/** De onde vem o cancelamento feito no Regem (`regem-fiscal`, a venda sem nota, é outro caso). */
+const ORIGEM_REGEM = 'regem';
+
+const MSG_AINDA_TENTANDO =
+  'O GoGeM continua tentando e avisa em Cupons — não devolva no caixa antes disso.';
 
 function jaEstornado(meio: string, valorCentavos: number): EstornoResultado {
   return {
@@ -292,7 +301,11 @@ export class CancelamentoService {
       };
     }
 
-    const estorno = await this.estornar(orderId, pagamento.valorCentavos);
+    const estorno = await this.estornar(
+      orderId,
+      pagamento.valorCentavos,
+      origem,
+    );
     const registrado = await this.registrarCancelado(
       orderId,
       motivo,
@@ -394,6 +407,7 @@ export class CancelamentoService {
       const estorno = await this.estornar(
         pedido.idempotencyKey,
         pedido.totalCentavos,
+        origem,
       );
       if (estorno.refundId) {
         // O estorno saiu AGORA (o da primeira vez tinha falhado): fica na trilha.
@@ -410,10 +424,11 @@ export class CancelamentoService {
     const estorno = await this.estornar(
       pedido.idempotencyKey,
       pedido.totalCentavos,
+      origem,
     );
 
     // Marca cancelado mesmo se o estorno falhar (o Regem já cancelou o lado dele;
-    // o `estorno.feito=false` avisa que o refund não saiu — tratar manualmente).
+    // o `estorno.feito=false` avisa que o refund não saiu, e a `situacao` diz quem resolve).
     await this.prisma.pedido.update({
       where: { id: pedido.id },
       data: {
@@ -439,11 +454,15 @@ export class CancelamentoService {
    *  - aceito, ou SEM RESPOSTA → `feito: true`: volta pelo Mercado Pago (a rotina repete com a mesma
    *    chave até ele responder). Mandar o balcão devolver aqui pagaria duas vezes quando o pedido,
    *    na verdade, tinha chegado lá;
-   *  - RECUSADO → `feito: false`: quem devolve é o balcão, e a rotina não tenta mais.
+   *  - RECUSADO → `feito: false`: quem devolve é o balcão, e a rotina não tenta mais. No cancelamento
+   *    feito no Regem é ao contrário: ele diz ao operador que o pedido se repete sozinho, então a rotina
+   *    tenta de novo — e o aviso que ele reenvia por dias só ouve em que pé está. Se pedisse ao Mercado
+   *    Pago a cada reenvio, devolveria também o que o balcão já devolveu.
    */
   private async estornar(
     orderId: string,
     totalCentavos: number,
+    origem: string,
   ): Promise<EstornoResultado> {
     const alvo = await this.alvoDoEstorno(orderId);
     if (!alvo) {
@@ -464,6 +483,26 @@ export class CancelamentoService {
     }
 
     const base = { meio: alvo.meio, valorCentavos: alvo.valorCentavos };
+    const recusa =
+      origem === ORIGEM_REGEM
+        ? await this.conferencia.recusaDoEstorno(orderId)
+        : null;
+    if (recusa) {
+      return recusa === 'recusado'
+        ? {
+            feito: false,
+            situacao: 'processando',
+            ...base,
+            mensagem: `O Mercado Pago ainda não aceitou devolver. ${MSG_AINDA_TENTANDO}`,
+          }
+        : {
+            feito: false,
+            situacao: 'negado',
+            ...base,
+            mensagem:
+              'O Mercado Pago recusou o estorno — devolva ao cliente por outro meio.',
+          };
+    }
     const t = await this.tentarRefund(alvo, `refund_${orderId}`);
     if (t.como === 'aceito') {
       await this.anotarAceito(orderId, alvo, t.refundId);
@@ -490,6 +529,26 @@ export class CancelamentoService {
         ...base,
         mensagem:
           'O Mercado Pago não respondeu agora — o GoGeM repete o pedido do estorno sozinho até sair.',
+      };
+    }
+    if (origem === ORIGEM_REGEM) {
+      await this.conferencia.estornoPedido({
+        orderId,
+        meio: alvo.tabela,
+        amountCents: alvo.valorCentavos,
+        aceito: false,
+        recusado: true,
+      });
+      await this.conferencia.alertar({
+        orderId,
+        mensagem: `O Mercado Pago recusou o estorno de ${emReais(alvo.valorCentavos)}, venda cancelada no Regem — o GoGeM tenta de novo`,
+        detalhe: { motivo: t.motivo },
+      });
+      return {
+        feito: false,
+        situacao: 'processando',
+        ...base,
+        mensagem: `O Mercado Pago não aceitou devolver agora (${t.motivo}). ${MSG_AINDA_TENTANDO}`,
       };
     }
     await this.conferencia.estornoComOBalcao(orderId);

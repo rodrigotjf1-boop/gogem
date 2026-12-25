@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
+import { CatalogoModule } from '../catalogo/catalogo.module';
 import { RegemImportModule } from '../integracoes/regem/regem-import.module';
 import { RegemModule } from '../integracoes/regem/regem.module';
 import { PagamentosModule } from '../pagamentos/pagamentos.module';
@@ -13,10 +14,17 @@ import { VendasService } from './vendas.service';
  * (RegemSalesClient + resolver de config por tenant). PrismaService vem do
  * PrismaModule global. PagamentosModule dá o CancelamentoService: nota não emitida pelo
  * Regem → a venda é desfeita lá e o pagamento, estornado aqui. RegemImportModule atualiza o cardápio
- * na hora em que a conferência antes de cobrar acha um preço diferente.
+ * na hora em que a conferência antes de cobrar acha um preço diferente; o CatalogoModule diz o que já
+ * saiu da venda.
  */
 @Module({
-  imports: [AuthModule, RegemModule, RegemImportModule, PagamentosModule],
+  imports: [
+    AuthModule,
+    RegemModule,
+    RegemImportModule,
+    PagamentosModule,
+    CatalogoModule,
+  ],
   controllers: [VendasController],
   providers: [VendasService],
   exports: [VendasService],

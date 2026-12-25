@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { CatalogoPublicacaoService } from '../catalogo/catalogo-publicacao.service';
 import { RegemInboundService } from '../integracoes/regem/regem-inbound.service';
 import {
   RegemErroNfce,
@@ -75,15 +76,23 @@ export interface ConferenciaDaVenda {
   confere: boolean;
   /** O texto para o cliente (só quando não confere). */
   motivo: string | null;
-  /** O impedimento é passageiro (o Regem está fora do ar): vale conferir de novo em segundos. */
+  /**
+   * O impedimento é da loja, não do pedido (o Regem fora do ar, o cupom fiscal que não sai): vale
+   * conferir de novo em segundos, e o pedido pago no caixa segue — nada se cobra no totem.
+   */
   tentarDeNovo?: boolean;
 }
 
 const MSG_SEM_RESPOSTA =
   'O sistema da loja está sem resposta agora. Espere um minuto e tente de novo, ou peça no balcão — nada foi cobrado.';
 
+/** O Regem só emite a nota junto com a venda: sem ela, a venda paga seria desfeita e estornada. */
+const SEM_NOTA_FISCAL = 'NOTA_FISCAL_NAO_SAIRIA';
+const MSG_SEM_NOTA_FISCAL =
+  'Cartão e PIX estão indisponíveis agora: o cupom fiscal não está saindo. Peça para pagar no caixa ou chame um atendente — nada foi cobrado.';
+
 /** De quanto em quanto a DMS é avisada de que o totem está sem cobrar (ele pergunta a cada 3 s). */
-const AVISAR_SEM_RESPOSTA_MS = 5 * 60_000;
+const AVISAR_SEM_COBRAR_MS = 5 * 60_000;
 /** Quanto a conferência espera o cardápio novo: o cliente está na frente do totem. */
 const ESPERAR_CARDAPIO_MS = 8_000;
 /** Recusas seguidas valem uma busca só do cardápio. */
@@ -102,6 +111,16 @@ function motivoParaOCliente(codigo: string | null): string {
     default:
       return 'Este pedido não pode ser concluído no totem agora. Chame um atendente — nada foi cobrado.';
   }
+}
+
+/** O que o cliente lê quando o que ele escolheu acabou enquanto montava o pedido. */
+function motivoAcabou(nomes: string[]): string {
+  const lista = [...new Set(nomes)].map((n) => `“${n}”`);
+  const oQue =
+    lista.length === 1
+      ? `${lista[0]} acabou agora e saiu`
+      : `${lista.join(', ')} acabaram agora e saíram`;
+  return `${oQue} do cardápio. Refaça o pedido, por favor — nada foi cobrado.`;
 }
 
 /**
@@ -159,8 +178,8 @@ function erroParaTotem(err: unknown): Error {
 @Injectable()
 export class VendasService {
   private readonly logger = new Logger(VendasService.name);
-  /** Por empresa: a última vez que se avisou "sem resposta", e a busca do cardápio em curso. */
-  private readonly avisadoSemResposta = new Map<string, number>();
+  /** Por empresa: a última vez que se avisou de cada motivo de não cobrar, e a busca do cardápio em curso. */
+  private readonly avisadoSemCobrar = new Map<string, number>();
   private readonly buscasDoCardapio = new Map<string, Promise<void>>();
 
   constructor(
@@ -169,6 +188,7 @@ export class VendasService {
     private readonly cancelamento: CancelamentoService,
     private readonly conferencia: ConferenciaRegistro,
     private readonly inbound: RegemInboundService,
+    private readonly catalogo: CatalogoPublicacaoService,
   ) {}
 
   async registrarVendaTotem(
@@ -358,7 +378,8 @@ export class VendasService {
 
   /**
    * Antes de cobrar: a venda passaria no Regem? Não cobra o que ele recusaria, nem enquanto ele não
-   * recebe pedidos — o cliente pagaria e a cozinha não saberia. Sem como conferir, a venda segue.
+   * recebe pedidos — o cliente pagaria e a cozinha não saberia —, nem o que a loja já não tem. Sem como
+   * conferir, a venda segue.
    */
   async conferirVendaTotem(
     ctx: DeviceCtxInfo,
@@ -370,10 +391,33 @@ export class VendasService {
       taxaServicoPct: dto.taxaServicoPct,
     });
     if (r.situacao === 'indisponivel') {
-      await this.avisarSemResposta(ctx, r.mensagem);
+      await this.avisarSemCobrar(
+        ctx,
+        `o Regem não receberia o pedido agora. ${r.mensagem}`,
+        'sem-resposta',
+      );
       return { confere: false, motivo: MSG_SEM_RESPOSTA, tentarDeNovo: true };
     }
-    if (r.situacao !== 'nao_confere') return { confere: true, motivo: null };
+    if (r.situacao !== 'nao_confere') {
+      const motivo = await this.acabouAgora(
+        ctx,
+        dto,
+        r.situacao === 'confere' ? r.pausados : [],
+      );
+      return { confere: motivo === null, motivo };
+    }
+    if (r.codigo === SEM_NOTA_FISCAL) {
+      await this.avisarSemCobrar(
+        ctx,
+        `o cupom fiscal não sairia. ${r.mensagem ?? ''}`,
+        'sem-nota',
+      );
+      return {
+        confere: false,
+        motivo: MSG_SEM_NOTA_FISCAL,
+        tentarDeNovo: true,
+      };
+    }
     // O cardápio do totem está diferente do cadastro do Regem: a DMS precisa saber, a cada vez.
     await this.conferencia.alertar({
       orderId: 'antes de cobrar',
@@ -390,19 +434,59 @@ export class VendasService {
     return { confere: false, motivo: motivoParaOCliente(r.codigo) };
   }
 
-  private async avisarSemResposta(
+  /**
+   * Um item do pedido acabou, e o totem ainda o mostra (ele relê o cardápio de minuto em minuto): o
+   * cliente pagaria pelo que a loja não tem. Devolve o que dizer a ele; nulo = pode cobrar.
+   *
+   * O GoGeM já sabe → barra na hora. Só o Regem sabe (`pausados`) → busca o cardápio, e barra se ele
+   * confirmar: é por ele que o totem tira o item do pedido, e sem isso o cliente ficaria sem saída.
+   */
+  private async acabouAgora(
+    ctx: DeviceCtxInfo,
+    dto: ConferirVendaDto,
+    pausados: string[],
+  ): Promise<string | null> {
+    try {
+      const doRegem =
+        pausados.length && (await this.inbound.disponibilidadeSegueRegem())
+          ? pausados
+          : [];
+      const codigos = dto.itens.map((i) => i.codigoPdv);
+      // Com o mesmo código à venda noutro lugar, só o Regem diz que é o deste pedido que saiu.
+      const acabaram = async () =>
+        (await this.catalogo.foraDaVenda(codigos)).filter(
+          (x) => !x.aindaAVenda || doRegem.includes(x.codigo),
+        );
+      let fora = await acabaram();
+      if (!fora.length && doRegem.length) {
+        await this.buscarCardapioNovo(ctx.tenantId);
+        fora = await acabaram();
+      }
+      if (fora.length) return motivoAcabou(fora.map((x) => x.nome));
+    } catch (e) {
+      // Falha daqui não impede a loja de vender.
+      this.logger.warn(
+        `Não deu para ver se algum item acabou: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    return null;
+  }
+
+  private async avisarSemCobrar(
     ctx: DeviceCtxInfo,
     mensagem: string,
+    assunto: string,
   ): Promise<void> {
+    const chave = `${ctx.tenantId}:${assunto}`;
     const agora = Date.now();
-    const ultima = this.avisadoSemResposta.get(ctx.tenantId) ?? 0;
-    if (agora - ultima < AVISAR_SEM_RESPOSTA_MS) return;
-    this.avisadoSemResposta.set(ctx.tenantId, agora);
+    if (agora - (this.avisadoSemCobrar.get(chave) ?? 0) < AVISAR_SEM_COBRAR_MS)
+      return;
+    this.avisadoSemCobrar.set(chave, agora);
     await this.conferencia.alertar({
       orderId: 'antes de cobrar',
       dispositivoId: ctx.deviceId,
       nivel: 'aviso',
-      mensagem: `O totem não cobrou: o Regem não receberia o pedido agora. ${mensagem}`,
+      mensagem: `O totem não cobrou: ${mensagem}`.trim(),
     });
   }
 
@@ -487,6 +571,7 @@ export class VendasService {
           dto.senhaLocal != null ? String(dto.senhaLocal) : undefined,
         totalCentavos,
         consumo: dto.consumo ?? 'local',
+        cpf: dto.cpf || undefined,
       });
       await this.prisma.pedido.update({
         where: { id: pedidoId },

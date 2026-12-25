@@ -67,6 +67,11 @@ export class RegemInboundService {
     });
   }
 
+  /** O que acaba ou é pausado no Regem sai do totem? Não, na loja que decide isso pelo painel do GoGeM. */
+  async disponibilidadeSegueRegem(): Promise<boolean> {
+    return (await this.imports.oQueSegueORegem()).disponibilidade;
+  }
+
   /**
    * Um aviso ASSINADO que já passou na conferência (`RegemAvisosService.conferir`): os dois
    * `tipo` do contrato 1.

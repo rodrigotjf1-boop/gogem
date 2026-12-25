@@ -208,6 +208,8 @@ export interface RegemTotemDinheiroBody {
   totalCentavos?: number;
   /** Comer aqui ou viagem (o Regem de antes desta chave a ignora). */
   consumo?: 'local' | 'viagem';
+  /** O CPF que o cliente digitou no totem: a nota sai no caixa, e é do pedido que ela o lê. */
+  cpf?: string;
 }
 
 /**
@@ -231,10 +233,14 @@ export interface RegemConferirVendaBody {
 
 /** O que se soube da venda antes de cobrar. */
 export type RegemConferenciaDaVenda =
-  | { situacao: 'confere' }
+  | {
+      situacao: 'confere';
+      /** Códigos deste pedido que a loja tirou do totem no Regem (acabou, pausou). É aviso, não recusa. */
+      pausados: string[];
+    }
   | {
       situacao: 'nao_confere';
-      /** `TOTAL_DIFERENTE_DO_COBRADO` | `CODIGO_NAO_ENCONTRADO` | … */
+      /** `TOTAL_DIFERENTE_DO_COBRADO` | `CODIGO_NAO_ENCONTRADO` | `NOTA_FISCAL_NAO_SAIRIA` | … */
       codigo: string | null;
       /** O texto técnico do Regem (vai para o aviso da DMS, não para o cliente). */
       mensagem: string | null;
@@ -350,8 +356,10 @@ export class RegemSalesClient {
       confere?: unknown;
       code?: unknown;
       message?: unknown;
+      pausados?: unknown;
     } | null;
-    if (b?.confere === true) return { situacao: 'confere' };
+    if (b?.confere === true)
+      return { situacao: 'confere', pausados: textos(b.pausados) };
     if (b?.confere !== false) return NAO_SE_SABE;
     return {
       situacao: 'nao_confere',
@@ -460,6 +468,15 @@ export class RegemSalesClient {
       // totem; a recusa do token novo já ficou marcada no painel).
     }
   }
+}
+
+/** Os textos de uma lista. O que não é lista (o Regem de antes deste campo) vale como nenhum. */
+function textos(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((x): x is string => typeof x === 'string')
+    .map((x) => x.trim())
+    .filter(Boolean);
 }
 
 /** Senha é número inteiro; texto vazio ou com letras não serve. */
