@@ -73,6 +73,8 @@ export const MSG_CANCELAMENTO_NO_REGEM =
 
 /** De onde vem o cancelamento feito no Regem (`regem-fiscal`, a venda sem nota, é outro caso). */
 const ORIGEM_REGEM = 'regem';
+/** O gerente, no painel do GoGeM: é ele a pessoa que decide pedir de novo. */
+const ORIGEM_PAINEL = 'admin';
 
 const MSG_AINDA_TENTANDO =
   'O GoGeM continua tentando e avisa em Cupons — não devolva no caixa antes disso.';
@@ -456,8 +458,9 @@ export class CancelamentoService {
    *    na verdade, tinha chegado lá;
    *  - RECUSADO → `feito: false`: quem devolve é o balcão, e a rotina não tenta mais. No cancelamento
    *    feito no Regem é ao contrário: ele diz ao operador que o pedido se repete sozinho, então a rotina
-   *    tenta de novo — e o aviso que ele reenvia por dias só ouve em que pé está. Se pedisse ao Mercado
-   *    Pago a cada reenvio, devolveria também o que o balcão já devolveu.
+   *    tenta de novo.
+   * Os dois repetem o pedido quando a resposta se perde (o Regem, por dias): com o caso já nas mãos de uma
+   * pessoa, só ouvem isso. Pedir outra vez ao Mercado Pago devolveria também o que o balcão já devolveu.
    */
   private async estornar(
     orderId: string,
@@ -484,24 +487,25 @@ export class CancelamentoService {
 
     const base = { meio: alvo.meio, valorCentavos: alvo.valorCentavos };
     const recusa =
-      origem === ORIGEM_REGEM
-        ? await this.conferencia.recusaDoEstorno(orderId)
-        : null;
-    if (recusa) {
-      return recusa === 'recusado'
-        ? {
-            feito: false,
-            situacao: 'processando',
-            ...base,
-            mensagem: `O Mercado Pago ainda não aceitou devolver. ${MSG_AINDA_TENTANDO}`,
-          }
-        : {
-            feito: false,
-            situacao: 'negado',
-            ...base,
-            mensagem:
-              'O Mercado Pago recusou o estorno — devolva ao cliente por outro meio.',
-          };
+      origem === ORIGEM_PAINEL
+        ? null
+        : await this.conferencia.recusaDoEstorno(orderId);
+    if (recusa === 'com_uma_pessoa') {
+      return {
+        feito: false,
+        situacao: 'negado',
+        ...base,
+        mensagem:
+          'O Mercado Pago recusou o estorno — devolva ao cliente por outro meio.',
+      };
+    }
+    if (recusa === 'recusado' && origem === ORIGEM_REGEM) {
+      return {
+        feito: false,
+        situacao: 'processando',
+        ...base,
+        mensagem: `O Mercado Pago ainda não aceitou devolver. ${MSG_AINDA_TENTANDO}`,
+      };
     }
     const t = await this.tentarRefund(alvo, `refund_${orderId}`);
     if (t.como === 'aceito') {

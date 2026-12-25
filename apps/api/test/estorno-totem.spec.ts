@@ -7,8 +7,11 @@ import {
 } from '@nestjs/common/constants';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { describe, expect, it } from 'vitest';
-import { DeviceTokenGuard } from '../src/auth/device-token.guard';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  DeviceTokenGuard,
+  type DeviceUser,
+} from '../src/auth/device-token.guard';
 import { EstornoTotemDto } from '../src/pagamentos/dto/estorno-totem.dto';
 import { PagamentosController } from '../src/pagamentos/pagamentos.controller';
 
@@ -31,6 +34,30 @@ describe('POST /pagamentos/estorno — contrato', () => {
     expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toContain(
       DeviceTokenGuard,
     );
+  });
+
+  it('leva o prazo de 72 h, a etapa e o registro do aparelho', async () => {
+    const estornarPeloTotem = vi.fn().mockResolvedValue({});
+    const porta = new PagamentosController(
+      {} as never,
+      {} as never,
+      { estornarPeloTotem } as never,
+    );
+    const itens = [{ codigoPdv: 'X1', quantidade: 2 }];
+
+    await porta.estornar({ deviceId: 'totem-1' } as DeviceUser, {
+      orderId: 'o1',
+      motivo: 'Venda recusada',
+      etapa: 'recusada',
+      senha: 12,
+      itens,
+    });
+
+    expect(estornarPeloTotem).toHaveBeenCalledWith('o1', 'Venda recusada', {
+      prazoMs: 72 * 60 * 60 * 1000,
+      etapa: 'recusada',
+      registro: { dispositivoId: 'totem-1', senha: 12, itens },
+    });
   });
 });
 

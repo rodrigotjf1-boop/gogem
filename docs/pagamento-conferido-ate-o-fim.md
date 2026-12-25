@@ -81,14 +81,17 @@ o cancelamento nasceu:
 | o totem, e a venda desfeita por falta de nota | o balcão devolve na hora; a rotina não tenta mais |
 | o painel do GoGeM (loja sem Regem) | o balcão devolve; "Cancelar" outra vez pede de novo |
 
-Quem devolve é um só. O Regem reenvia o aviso do cancelamento por dias: depois de uma recusa, esse aviso só ouve em que pé
-está, e nada é pedido ao Mercado Pago por ele. Se pedisse, devolveria também o que o balcão já devolveu.
+Quem devolve é um só. O Regem reenvia o aviso do cancelamento por dias, e o totem repete o pedido cuja resposta se perdeu:
+com o caso já nas mãos de uma pessoa, os dois só ouvem isso, e nada é pedido ao Mercado Pago. Se fosse, devolveria também o
+que o balcão já devolveu.
 
 ## 4. Onde a loja e a DMS veem
 
 - **Relatórios** (painel do GoGeM): o pedido cancelado diz se o dinheiro voltou, está em andamento ou foi recusado.
 - **Cupons** (Regem): um aviso de falha por assunto, com a chave `<pedido>:devolvido`, `:conferir`, `:recusado` ou
-  `:devolver`. Não é venda, não mexe no caixa nem no estoque.
+  `:devolver`. Não é venda, não mexe no caixa nem no estoque. Sai da rotina e do estorno que o **totem** pede: `:devolvido`
+  quando o Regem recusou a venda (ela não existe lá; a que existe aparece nele, cancelada), e `:devolver` sempre que o
+  Mercado Pago recusa.
 - **Console da distribuição**: os avisos de erro dos totens.
 
 ## 5. Ajuste

@@ -274,9 +274,11 @@ export class VendasService {
         taxaServicoPct: dto.taxaServicoPct ?? null,
         senhaLocal: dto.senhaLocal ?? null,
       } satisfies Omit<Prisma.PedidoUncheckedCreateInput, 'tenantId'>;
-      pedido = await this.prisma.pedido.create({
-        data: data as Prisma.PedidoUncheckedCreateInput,
-      });
+      const criado = await this.criarPedido(data);
+      // A mesma venda chegou outra vez neste instante, e a outra chamada a gravou primeiro: daqui em
+      // diante esta é um reenvio (a leitura agora acha o pedido).
+      if (!criado) return this.registrarVendaTotem(ctx, dto);
+      pedido = criado;
     }
 
     // 2.5 DINHEIRO: NÃO é venda fechada. Vira RETIRADA "a receber" no Regem
@@ -552,6 +554,25 @@ export class VendasService {
       }),
     ]);
     clearTimeout(prazo);
+  }
+
+  /** Grava o pedido; `null` = outra chamada já gravou o mesmo (chave única por empresa). */
+  private async criarPedido(
+    data: Omit<Prisma.PedidoUncheckedCreateInput, 'tenantId'>,
+  ): Promise<{ id: string } | null> {
+    try {
+      return await this.prisma.pedido.create({
+        data: data as Prisma.PedidoUncheckedCreateInput,
+      });
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      ) {
+        return null;
+      }
+      throw e;
+    }
   }
 
   /**

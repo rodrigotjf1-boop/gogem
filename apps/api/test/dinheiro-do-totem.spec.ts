@@ -458,6 +458,134 @@ describe('o Regem recusou a venda depois de o cliente pagar', () => {
     expect(l.mp.estornos).toHaveLength(1);
     expect(l.mp.comALoja('o1')).toBe(0);
   });
+
+  describe('o cliente vai ao balcão com o papel na mão', () => {
+    it('o atendente acha o caso em Cupons, com o motivo, e sabe que não devolve no caixa', async () => {
+      await pagarERecusar();
+      await l.pedirEstorno('o1', 'Venda recusada pelo sistema da loja');
+      await vi.waitFor(() =>
+        expect(l.aoBalcao()).toEqual([
+          [
+            'o1:devolvido',
+            'Pago no totem (R$ 10,00) e sem pedido: O sistema da loja recusou a venda: total diferente. O valor volta ao cliente pelo Mercado Pago — não devolva no caixa.',
+          ],
+        ]),
+      );
+      expect(l.regem.relatarFalha.mock.calls[0][0]).toMatchObject({
+        totalCentavos: 1000,
+        senhaPlataforma: '42',
+        itens: [{ codigoPdv: 'X1', quantidade: 1 }],
+      });
+
+      await l.passar(HORA, MIN);
+      expect(l.aoBalcao()).toHaveLength(1);
+    });
+
+    it('o Mercado Pago recusou: Cupons manda devolver, e o totem que repete o pedido não devolve outra vez', async () => {
+      await pagarERecusar();
+      l.mp.aoEstornar = 'recusa';
+      await l.pedirEstorno('o1');
+      await vi.waitFor(() =>
+        expect(l.aoBalcao()).toEqual([
+          [
+            'o1:devolver',
+            'O Mercado Pago não devolveu R$ 10,00, pago no totem em 24/12. Confira com o cliente e devolva por outro meio.',
+          ],
+        ]),
+      );
+
+      l.mp.aoEstornar = 'aprova'; // o saldo voltou, e o balcão já devolveu em dinheiro
+      const r = await l.pedirEstorno('o1');
+      expect(r.estorno).toMatchObject({ feito: false, situacao: 'negado' });
+      await l.passar(24 * HORA, 10 * MIN);
+      expect(l.mp.estornos).toHaveLength(0);
+    });
+
+    it('o Regem demora a gravar o aviso: o totem não fica esperando', async () => {
+      await pagarERecusar();
+      l.regem.relatarFalha.mockReturnValue(new Promise(() => undefined));
+      expect(await l.pedirEstorno('o1')).toMatchObject({
+        estorno: { feito: true },
+      });
+    });
+
+    it('o aviso que falha não vira erro para o totem', async () => {
+      await pagarERecusar();
+      l.regem.relatarFalha.mockRejectedValue(new Error('caiu'));
+      expect(await l.pedirEstorno('o1')).toMatchObject({
+        estorno: { feito: true },
+      });
+      await vi.waitFor(() => expect(l.regem.relatarFalha).toHaveBeenCalled());
+    });
+  });
+});
+
+describe('o estorno pedido pelo totem que o balcão não precisa ouvir pelo GoGeM', () => {
+  async function pagarNoCartao() {
+    const c = await cobrarNoCartao('o1');
+    l.mp.passarCartao('o1');
+    await statusDoCartao(c.id);
+  }
+  /** O aviso sai depois da resposta: dá a ele o tempo de sair, se fosse sair. */
+  const umInstante = () => new Promise((ok) => setTimeout(ok, 20));
+
+  it('a venda existe no Regem: é por ela que o balcão acha o cliente', async () => {
+    await pagarNoCartao();
+    await l.vender('o1');
+    await l.pedirEstorno('o1', 'pedido cancelado no sistema da loja');
+    await umInstante();
+    expect(l.mp.comALoja('o1')).toBe(0);
+    expect(l.aoBalcao()).toEqual([]);
+  });
+
+  it('… mas se o Mercado Pago recusar, quem devolve é o balcão: aí ele precisa ouvir', async () => {
+    await pagarNoCartao();
+    await l.vender('o1');
+    l.mp.aoEstornar = 'recusa';
+    await l.pedirEstorno('o1', 'a nota não saiu');
+    await vi.waitFor(() =>
+      expect(l.aoBalcao().map(([chave]) => chave)).toEqual(['o1:devolver']),
+    );
+  });
+
+  it('loja com servidor: a venda mora no Regem dela', async () => {
+    l.banco.linhas.dispositivo[0].apiBase = 'https://192.168.0.10:3001';
+    await pagarNoCartao();
+    await l.pedirEstorno('o1', 'a nota não saiu');
+    await umInstante();
+    expect(l.mp.comALoja('o1')).toBe(0);
+    expect(l.aoBalcao()).toEqual([]);
+  });
+
+  it('nada foi pago: a cobrança ficou aberta, ou nem existiu', async () => {
+    await cobrarNoCartao('aberta');
+    for (const orderId of ['aberta', 'nenhuma']) {
+      const r = await l.pedirEstorno(orderId);
+      expect(r.estorno.feito).toBe(false);
+    }
+    await umInstante();
+    expect(l.aoBalcao()).toEqual([]);
+  });
+});
+
+describe('a mesma venda chega mais de uma vez no mesmo instante', () => {
+  it('é um pedido só, e todas as chamadas levam a mesma senha', async () => {
+    const c = await cobrarNoCartao('o1');
+    l.mp.passarCartao('o1');
+    await statusDoCartao(c.id);
+
+    const r = await Promise.all([
+      l.vender('o1'),
+      l.vender('o1'),
+      l.vender('o1'),
+    ]);
+
+    expect(r.map((x) => x.senha)).toEqual(['T-5', 'T-5', 'T-5']);
+    expect(l.banco.linhas.pedido).toHaveLength(1);
+    await l.passar(10 * MIN);
+    expect(l.conferencia('o1').desfecho).toBe('vendido');
+    expect(l.mp.estornos).toHaveLength(0);
+  });
 });
 
 describe('o estorno que não sai de primeira', () => {
@@ -594,12 +722,14 @@ describe('o estorno que não sai de primeira', () => {
     expect(l.avisos()).toEqual([
       'O Mercado Pago aceitou e depois negou o estorno de R$ 10,00 — confira com o cliente e devolva por outro meio',
     ]);
-    expect(l.aoBalcao()).toEqual([
-      [
-        'o1:devolver',
-        'O Mercado Pago não devolveu R$ 10,00, pago no totem em 24/12. Confira com o cliente e devolva por outro meio.',
-      ],
+    // Primeiro ouviu que voltava; agora, que não voltou.
+    expect(l.aoBalcao().map(([chave]) => chave)).toEqual([
+      'o1:devolvido',
+      'o1:devolver',
     ]);
+    expect(l.aoBalcao()[1][1]).toBe(
+      'O Mercado Pago não devolveu R$ 10,00, pago no totem em 24/12. Confira com o cliente e devolva por outro meio.',
+    );
   });
 
   it('a conta do Mercado Pago foi desligada: não diz que devolveu', async () => {
