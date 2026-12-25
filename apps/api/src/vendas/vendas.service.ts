@@ -93,6 +93,11 @@ const MSG_SEM_NOTA_FISCAL =
 
 /** De quanto em quanto a DMS é avisada de que o totem está sem cobrar (ele pergunta a cada 3 s). */
 const AVISAR_SEM_COBRAR_MS = 5 * 60_000;
+/**
+ * O totem espera 15 s pela conferência e, sem resposta, COBRA. Com o DMS ID ou o Regem se arrastando,
+ * quem responde é daqui, com folga para a rede da loja: "não cobre, tente de novo".
+ */
+const RESPONDER_AO_TOTEM_MS = 10_000;
 /** Quanto a conferência espera o cardápio novo: o cliente está na frente do totem. */
 const ESPERAR_CARDAPIO_MS = 8_000;
 /** Recusas seguidas valem uma busca só do cardápio. */
@@ -382,6 +387,31 @@ export class VendasService {
    * conferir, a venda segue.
    */
   async conferirVendaTotem(
+    ctx: DeviceCtxInfo,
+    dto: ConferirVendaDto,
+  ): Promise<ConferenciaDaVenda> {
+    let prazo: NodeJS.Timeout | undefined;
+    const passouDoPrazo = new Promise<null>((ok) => {
+      prazo = setTimeout(() => ok(null), RESPONDER_AO_TOTEM_MS);
+    });
+    try {
+      const r = await Promise.race([
+        this.conferirNoRegem(ctx, dto),
+        passouDoPrazo,
+      ]);
+      if (r) return r;
+    } finally {
+      clearTimeout(prazo);
+    }
+    void this.avisarSemCobrar(
+      ctx,
+      'a conferência no Regem passou do prazo.',
+      'sem-resposta',
+    );
+    return { confere: false, motivo: MSG_SEM_RESPOSTA, tentarDeNovo: true };
+  }
+
+  private async conferirNoRegem(
     ctx: DeviceCtxInfo,
     dto: ConferirVendaDto,
   ): Promise<ConferenciaDaVenda> {

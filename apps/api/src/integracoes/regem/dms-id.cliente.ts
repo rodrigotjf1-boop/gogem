@@ -2,12 +2,17 @@ import { Logger } from '@nestjs/common';
 
 import { lerConfigDoClique, PERMISSOES_DO_TOTEM } from './regem-clique.regras';
 
+const logger = new Logger('DmsIdDoGogem');
+
 /**
  * O TOKEN DO DMS ID do GoGeM para o Regem (Hub DMS, F6, plano "Clique GoGeM → Regem"): o
  * aplicativo do GoGeM no DMS ID pede o token por `client_credentials`, com o recurso do Regem e
- * as permissões do totem, e o guarda até perto de vencer. Pedidos ao mesmo tempo viram UM pedido
- * ao DMS ID. O Regem respondeu 401 a uma ligação? `esquecer` e pedir de novo, uma vez (quem chama
- * decide). O segredo do aplicativo fica só na configuração do servidor; nunca em log nem erro.
+ * as permissões do totem, e o guarda. Pedidos ao mesmo tempo viram UM pedido ao DMS ID. O segredo
+ * do aplicativo fica só na configuração do servidor; nunca em log nem erro.
+ *
+ * O token se renova na METADE da vida, por trás: quem chama usa o guardado e não espera. Antes ele
+ * só era trocado no último minuto, dentro da compra de um cliente, e o DMS ID fora do ar naquele
+ * minuto parava os totens com uma credencial que ainda valia.
  */
 export class ErroDoDmsId extends Error {
   constructor(
@@ -19,10 +24,23 @@ export class ErroDoDmsId extends Error {
   }
 }
 
-type Guardado = { chave: string; token: string; venceEm: number };
+type Guardado = {
+  chave: string;
+  token: string;
+  venceEm: number;
+  /** Quanto o token vale ao todo: a folga pedida por quem chama nunca passa de um quarto disso. */
+  vidaMs: number;
+  renovarEm: number;
+  /** O Regem recusou este token: tenta outro, mas ele não se joga fora (o 401 pode ser de lá). */
+  recusado: boolean;
+};
 
-const MARGEM_MS = 60_000;
-const PRAZO_MS = 10_000;
+/** O caminho até o Regem: menos que isto e o token venceria na estrada. */
+const MARGEM_MS = 5_000;
+/** O totem espera 15 s pela conferência inteira; o token é só o começo dela. */
+const PRAZO_MS = 5_000;
+/** O DMS ID fora do ar não vira um pedido a mais em cada chamada. */
+const RENOVAR_DE_NOVO_MS = 60_000;
 
 export class ClienteDmsId {
   private guardado: Guardado | null = null;
@@ -47,21 +65,49 @@ export class ClienteDmsId {
     return this.o.relogio ? this.o.relogio() : Date.now();
   }
 
-  async token(): Promise<string> {
-    const g = this.guardado;
-    if (g && g.chave === this.chave && g.venceEm - MARGEM_MS > this.agora()) {
+  /**
+   * O token para uma chamada. `precisaValerMs`: quanto ele ainda tem de valer — a conferência feita
+   * antes de cobrar pede que ele dure até a venda, minutos depois.
+   */
+  async token(precisaValerMs = 0): Promise<string> {
+    const g = this.guardado?.chave === this.chave ? this.guardado : null;
+    if (g && !g.recusado && this.serve(g, precisaValerMs)) {
+      if (this.agora() >= g.renovarEm) {
+        g.renovarEm = this.agora() + RENOVAR_DE_NOVO_MS;
+        this.pedirUmaVez().catch((err: unknown) =>
+          logger.warn(
+            `Token do DMS ID não renovado (o guardado ainda vale): ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+      }
       return g.token;
     }
+    try {
+      return await this.pedirUmaVez();
+    } catch (err) {
+      if (!g || !this.serve(g, precisaValerMs)) throw err;
+      g.recusado = false; // sem outro para pôr no lugar, é com este que se tenta
+      return g.token;
+    }
+  }
+
+  /** O Regem recusou o token guardado: o próximo pedido tenta outro. */
+  esquecer(): void {
+    if (this.guardado) this.guardado.recusado = true;
+  }
+
+  private serve(g: Guardado, precisaValerMs: number): boolean {
+    const folga = Math.max(MARGEM_MS, Math.min(precisaValerMs, g.vidaMs / 4));
+    return g.venceEm - this.agora() > folga;
+  }
+
+  private pedirUmaVez(): Promise<string> {
     if (this.emCurso?.chave === this.chave) return this.emCurso.pedido;
     const pedido = this.pedir().finally(() => {
       this.emCurso = null;
     });
     this.emCurso = { chave: this.chave, pedido };
     return pedido;
-  }
-
-  esquecer(): void {
-    this.guardado = null;
   }
 
   private async pedir(): Promise<string> {
@@ -103,16 +149,20 @@ export class ClienteDmsId {
       typeof corpo.expires_in === 'number' && corpo.expires_in > 0
         ? corpo.expires_in
         : 300;
+    const agora = this.agora();
+    const vidaMs = segundos * 1000;
     this.guardado = {
       chave: this.chave,
       token: corpo.access_token,
-      venceEm: this.agora() + segundos * 1000,
+      venceEm: agora + vidaMs,
+      vidaMs,
+      renovarEm: agora + vidaMs / 2,
+      recusado: false,
     };
     return corpo.access_token;
   }
 }
 
-const logger = new Logger('DmsIdDoGogem');
 let lido: { chave: string; cliente: ClienteDmsId | null } | null = null;
 
 /**

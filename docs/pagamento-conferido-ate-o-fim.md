@@ -26,8 +26,12 @@ O totem pergunta `POST /vendas/conferir` (`{ itens, totalCentavos, taxaServicoPc
 | `confere: true` | cobra, a não ser que um item tenha acabado (abaixo) |
 | `confere: false` | **não cobra**: explica ao cliente, busca o cardápio novo e volta à escolha |
 | `confere: false` com `NOTA_FISCAL_NAO_SAIRIA` (certificado vencido, cadastro fiscal incompleto) | **não cobra** cartão nem PIX: sem o cupom, a venda paga seria desfeita e estornada. O pedido para pagar no caixa segue, e a DMS é avisada |
-| nada (rede, ou 502/503/504) e o `/health` dele também não responde; ou credencial recusada (401); ou limite de chamadas | **não cobra**: "espere um minuto e tente de novo" |
-| 404 (Regem sem a rota), 400, 403, 500, resposta estranha, ou só a conferência lenta | cobra: não se sabe, e a conferência sozinha nunca para a loja |
+| 503 dito por ele mesmo; credencial recusada (401); limite de chamadas; sem um token do DMS ID que dure até a venda | **não cobra**: "espere um minuto e tente de novo" |
+| nada, ou outro 5xx (com o Regem fora do ar, respondem por ele o proxy, 502 a 504, e a Cloudflare, 520 a 530), e o `/health` dele também não responde | **não cobra**: idem |
+| 404 (Regem sem a rota), 400, 403, resposta estranha, ou só a conferência falhou e o `/health` responde | cobra: não se sabe, e a conferência sozinha nunca para a loja |
+
+**O totem nunca fica sem resposta.** Ele espera 15 s e, sem ela, cobra. Por isso o GoGeM responde em até 10 s, mesmo com o
+DMS ID ou o Regem se arrastando: "não cobre, tente de novo".
 
 **O item que acabou enquanto o cliente montava o pedido.** O totem relê o que está à venda de minuto em minuto; nesse
 meio-tempo ele ainda mostra o que a loja acabou de tirar. A conferência barra em dois casos, e o totem então atualiza o

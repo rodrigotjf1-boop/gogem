@@ -15,6 +15,7 @@ import {
   esquecerEsperasDoRegem,
   mensagemDaRecusa,
   RegemCredencialRecusadaError,
+  RegemSemTokenError,
   recusaParaRever,
   REVER_RECUSA_DA_LIGACAO_MS,
 } from '../src/integracoes/regem/chamada-regem';
@@ -25,7 +26,14 @@ import {
   resumoDoClique,
   selarLigacao,
 } from '../src/integracoes/regem/clique-guardado';
-import type { RegemConfig } from '../src/integracoes/regem/regem-config.resolver';
+import type {
+  RegemConfig,
+  RegemConfigResolver,
+} from '../src/integracoes/regem/regem-config.resolver';
+import {
+  RegemSalesClient,
+  type RegemVendaExternaBody,
+} from '../src/integracoes/regem/regem-sales.client';
 
 /**
  * "CONECTAR PELO REGEM" (Hub DMS F6, plano "Clique GoGeM → Regem"): as regras puras, a ligação
@@ -245,8 +253,12 @@ describe('a chamada ao Regem pela ligação', () => {
     ...extra,
   });
 
-  /** O DMS ID dá um token novo a cada pedido; o Regem responde a fila. */
-  function servir(...doRegem: number[]) {
+  /** O DMS ID dá um token novo a cada pedido (até cair); o Regem responde a fila. */
+  let dmsIdFora = false;
+  beforeEach(() => {
+    dmsIdFora = false;
+  });
+  function servir(...doRegem: (number | [status: number, corpo: unknown])[]) {
     let tokens = 0;
     const chamadas: { url: string; headers: Headers }[] = [];
     vi.stubGlobal(
@@ -257,6 +269,7 @@ describe('a chamada ao Regem pela ligação', () => {
           headers: new Headers(init?.headers),
         });
         if (String(url) === 'https://id.exemplo/oidc/token') {
+          if (dmsIdFora) throw new Error('ECONNREFUSED');
           return new Response(
             JSON.stringify({
               access_token: `token-${++tokens}`,
@@ -267,15 +280,11 @@ describe('a chamada ao Regem pela ligação', () => {
             },
           );
         }
-        const status = doRegem.shift() ?? 500;
-        return new Response(
-          JSON.stringify(
-            status === 200 ? { produtos: [] } : { detail: 'recusado' },
-          ),
-          {
-            status,
-          },
-        );
+        const da = doRegem.shift() ?? 500;
+        const [status, corpo] = Array.isArray(da)
+          ? da
+          : [da, da === 200 ? { produtos: [] } : { detail: 'recusado' }];
+        return new Response(JSON.stringify(corpo), { status });
       }),
     );
     return chamadas;
@@ -336,6 +345,101 @@ describe('a chamada ao Regem pela ligação', () => {
     expect(erro).toBeInstanceOf(RegemCredencialRecusadaError);
     expect(erro.message).toContain('Conecte de novo pelo Regem');
     expect(r.marcarCredencialRecusada).toHaveBeenCalledTimes(1);
+  });
+
+  // O Regem que acabou de subir ainda não tem as chaves do DMS ID e recusa o token. Marcado como
+  // "ligação revogada", isso parava o cartão e o PIX por 4 min.
+  it.each([
+    [
+      'nas rotas do totem',
+      {
+        statusCode: 401,
+        code: 'AUTH_UNAUTHENTICATED',
+        message: 'Token do DMS ID ausente, inválido ou vencido.',
+      },
+    ],
+    [
+      'na API de integração',
+      {
+        type: 'https://api.dmsregem.com/problemas/token-invalido',
+        status: 401,
+        detail: 'Não vale.',
+      },
+    ],
+  ])(
+    'o recusado foi o token do DMS ID (%s) → passageiro, e a chamada seguinte já vai',
+    async (_onde, corpo) => {
+      servir([401, corpo], [401, corpo], 200);
+      const r = resolver();
+      const erro = await chamarRegem(r, cfg(), catalogo).catch((e) => e);
+      expect(erro).toBeInstanceOf(RegemSemTokenError);
+      expect(r.marcarCredencialRecusada).not.toHaveBeenCalled();
+      expect((await chamarRegem(r, cfg(), catalogo)).status).toBe(200);
+    },
+  );
+
+  it.each([
+    {
+      statusCode: 401,
+      message:
+        'Ligação ausente, inválida ou revogada. Mande o segredo da ligação no cabeçalho DMS-Ligacao, junto do token do DMS ID do aplicativo dono dela.',
+    },
+    {
+      type: 'https://api.dmsregem.com/problemas/ligacao-invalida',
+      detail: 'Token do DMS ID certo, ligação de outro aplicativo.',
+    },
+  ])('a recusada foi a ligação → marca, como sempre (%#)', async (corpo) => {
+    servir([401, corpo], [401, corpo]);
+    const r = resolver();
+    const erro = await chamarRegem(r, cfg(), catalogo).catch((e) => e);
+    expect(erro).toBeInstanceOf(RegemCredencialRecusadaError);
+    expect(r.marcarCredencialRecusada).toHaveBeenCalledTimes(1);
+  });
+
+  it('401 com o DMS ID fora: tenta de novo com o mesmo token, que ainda vale', async () => {
+    const chamadas = servir(200, 401, 200);
+    await chamarRegem(resolver(), cfg(), catalogo);
+    dmsIdFora = true;
+    const r = await chamarRegem(resolver(), cfg(), catalogo);
+    expect(r.status).toBe(200);
+    expect(chamadas.at(-1)?.headers.get('authorization')).toBe(
+      'Bearer token-1',
+    );
+  });
+
+  // O cliente ainda paga depois da conferência: a credencial que vencesse no meio deixaria a cozinha
+  // sem um pedido já pago.
+  it('credencial perto de vencer e DMS ID fora: não cobra mais, mas a venda já paga ainda entra', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const chamadas = servir(200, [200, { comandaId: 'c1' }]);
+      const cliente = new RegemSalesClient({
+        ...resolver(),
+        resolve: () => Promise.resolve(cfg()),
+      } as unknown as RegemConfigResolver);
+      await chamarRegem(resolver(), cfg(), catalogo);
+      dmsIdFora = true;
+      vi.advanceTimersByTime(56 * 60_000); // o token vale 60 min
+
+      const itens = [{ codigoPdv: 'X1', quantidade: 1 }];
+      expect(
+        await cliente.conferirVenda({ itens, totalCentavos: 1000 }),
+      ).toMatchObject({ situacao: 'indisponivel' });
+      expect(chamadas.filter((c) => c.url.endsWith('/conferir'))).toHaveLength(
+        0,
+      );
+
+      const venda = await cliente.lancarVendaExterna({
+        idempotencyKey: 'v1',
+        itens,
+      } as RegemVendaExternaBody);
+      expect(venda.comandaId).toBe('c1');
+      expect(chamadas.at(-1)?.headers.get('authorization')).toBe(
+        'Bearer token-1',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a recusa marcada AGORA segura a chamada pela ligação (sem ir à rede)', async () => {

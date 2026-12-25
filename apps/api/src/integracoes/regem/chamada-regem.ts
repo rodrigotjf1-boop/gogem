@@ -29,7 +29,8 @@ import type {
  * depois de subir, sem as chaves do DMS ID ainda carregadas), e o GoGeM já tinha pedido um token
  * novo antes de marcar. Uma recusa de segundos travou a ligação por 4 dias até alguém clicar em
  * "Testar conexão" — e travaria as vendas do totem do mesmo jeito. Revogar continua valendo: a
- * ligação revogada é recusada de novo a cada conferência e a marca se renova.
+ * ligação revogada é recusada de novo a cada conferência e a marca se renova. Quando o Regem diz que
+ * o recusado foi o TOKEN do DMS ID, e não a ligação da loja, nem se marca: a chamada seguinte já vai.
  *
  * A rede da loja não passa por aqui: o totem que fala com o servidor da loja segue como sempre
  * (o servidor da loja nem aceita o token de integração).
@@ -75,6 +76,7 @@ export function recusaParaRever(
  */
 async function cabecalhosDaChamada(
   cfg: RegemConfig,
+  tokenValePorMs?: number,
 ): Promise<Record<string, string>> {
   if (!cfg.ligacao) return cabecalhosDoRegem(cfg);
   const dmsId = clienteDmsIdDoGogem();
@@ -86,7 +88,7 @@ async function cabecalhosDaChamada(
   }
   let token: string;
   try {
-    token = await dmsId.token();
+    token = await dmsId.token(tokenValePorMs);
   } catch (err) {
     logger.error(
       `O DMS ID não deu o token para o Regem: ${err instanceof Error ? err.message : String(err)}`,
@@ -130,7 +132,7 @@ export class RegemCredencialRecusadaError extends Error {
 /** Por onde o GoGeM fala com o Regem: o token colado ou a ligação do "Conectar pelo Regem". */
 export type ViaDaCredencial = 'token' | 'ligacao';
 
-/** Sem o token do DMS ID a chamada nem sai. Passageiro: a venda espera na fila do totem. */
+/** Sem um token do DMS ID que o Regem aceite agora. Passageiro: a venda espera na fila do totem. */
 export class RegemSemTokenError extends Error {
   constructor(mensagem: string) {
     super(mensagem);
@@ -145,6 +147,25 @@ export class RegemLimiteError extends Error {
       `O Regem pediu para esperar ${esperaSeg} s antes da próxima chamada (limite de chamadas do token).`,
     );
     this.name = 'RegemLimiteError';
+  }
+}
+
+/**
+ * O 401 é do token do DMS ID, e não da ligação da loja? É o Regem que acabou de subir e ainda não tem
+ * as chaves do DMS ID. Os dois textos falam em "token do DMS ID": o dele COMEÇA por isso.
+ */
+export function recusouOTokenDoDmsId(corpo: string): boolean {
+  try {
+    const b = JSON.parse(corpo) as {
+      type?: unknown;
+      detail?: unknown;
+      message?: unknown;
+    } | null;
+    if (typeof b?.type === 'string') return b.type.endsWith('/token-invalido');
+    const texto = b?.detail ?? b?.message;
+    return typeof texto === 'string' && /^\s*token do dms id/i.test(texto);
+  } catch {
+    return false;
   }
 }
 
@@ -253,6 +274,8 @@ export interface PedidoAoRegem {
   prazoMs: number;
   /** O que é, para a mensagem de erro (ex.: "catálogo"). */
   rotulo: string;
+  /** Quanto o token do DMS ID ainda tem de valer: a conferência fala pela venda, minutos depois. */
+  tokenValePorMs?: number;
   /** "Testar conexão": chama mesmo com a recusa marcada (é o jeito de reconectar). */
   ignorarRecusa?: boolean;
   /**
@@ -331,7 +354,7 @@ export async function chamarRegem(
   let res: Response;
   // Pela ligação, o 401 pode ser só o token do DMS ID vencido: pede outro e tenta uma vez mais.
   for (let vez = 0; ; vez++) {
-    const credencial = await cabecalhosDaChamada(cfg);
+    const credencial = await cabecalhosDaChamada(cfg, p.tokenValePorMs);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), p.prazoMs);
     try {
@@ -375,7 +398,16 @@ export async function chamarRegem(
     p.marcarRecusa !== false &&
     (res.status === 401 || res.status === 403)
   ) {
-    const detalhe = mensagemDoRegem(await res.text().catch(() => ''));
+    const corpo = await res.text().catch(() => '');
+    const detalhe = mensagemDoRegem(corpo);
+    if (cfg.ligacao && res.status === 401 && recusouOTokenDoDmsId(corpo)) {
+      logger.warn(
+        `Regem não reconheceu o token do DMS ID (${p.rotulo}): ${detalhe}`,
+      );
+      throw new RegemSemTokenError(
+        'O Regem não reconheceu agora o token do DMS ID do GoGeM. Tentamos de novo em instantes.',
+      );
+    }
     logger.warn(
       `Regem recusou ${via === 'ligacao' ? 'a ligação' : 'o token de integração'} (${res.status}, ${p.rotulo}): ${detalhe}`,
     );

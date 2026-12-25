@@ -188,8 +188,8 @@ describe('RegemSalesClient.conferirVenda — não cobra o que o Regem não receb
     });
   });
 
-  // Defeito só da conferência (Regem sem a rota, erro nela, resposta estranha): a loja segue vendendo.
-  it.each([404, 403, 500])('%i → não se sabe, e segue', async (status) => {
+  // Defeito só da conferência (Regem sem a rota, resposta estranha): a loja segue vendendo.
+  it.each([404, 403])('%i → não se sabe, e segue', async (status) => {
     responde(status, { message: 'x' });
     expect(await conferir()).toEqual({ situacao: 'nao_se_sabe' });
     expect(fetch).toHaveBeenCalledTimes(1); // nem pergunta a saúde: o Regem respondeu
@@ -274,12 +274,21 @@ describe('RegemSalesClient.conferirVenda — não cobra o que o Regem não receb
           String(url).endsWith('/health') ? saude() : conferencia(),
         ),
       );
+    /** O Regem responde JSON; o proxy e a Cloudflare, texto. */
     const json = (status: number, b: unknown) => () =>
-      Promise.resolve(new Response(JSON.stringify(b), { status }));
+      Promise.resolve(
+        new Response(typeof b === 'string' ? b : JSON.stringify(b), { status }),
+      );
     const caiu = () => Promise.reject(new Error('ECONNRESET'));
 
     it('de pé, com o banco: foi só esta chamada → segue com a venda', async () => {
-      for (const conferencia of [caiu, json(502, 'Bad Gateway')]) {
+      for (const conferencia of [
+        caiu,
+        json(500, { statusCode: 500, message: 'erro só desta rota' }),
+        json(502, 'Bad Gateway'),
+        json(503, 'no available server'),
+        json(521, '<html>Web server is down</html>'),
+      ]) {
         regem(conferencia, json(200, { status: 'ok', banco: true }));
         expect(await conferir()).toEqual({ situacao: 'nao_se_sabe' });
       }
@@ -296,12 +305,29 @@ describe('RegemSalesClient.conferirVenda — não cobra o que o Regem não receb
     it.each([
       ['a saúde também não responde', caiu],
       ['o proxy responde 502 na saúde', json(502, 'Bad Gateway')],
+      ['a Cloudflare responde pelo servidor caído', json(521, '<html>')],
       ['de pé, mas sem o banco', json(200, { status: 'ok', banco: false })],
     ])('%s → indisponível', async (_nome, saude) => {
-      for (const conferencia of [caiu, json(503, 'x'), json(504, 'x')]) {
-        regem(conferencia, saude);
+      // 520 a 530: com o servidor do Regem fora do ar, quem responde é a Cloudflare, na frente dele.
+      for (const status of [500, 502, 503, 504, 520, 521, 522, 523, 530]) {
+        regem(json(status, 'x'), saude);
         expect(await conferir()).toMatchObject({ situacao: 'indisponivel' });
       }
+      regem(caiu, saude);
+      expect(await conferir()).toMatchObject({ situacao: 'indisponivel' });
+    });
+
+    // O próprio Regem diz que não atende: ele está de pé, mas a venda ouviria o mesmo 503.
+    it.each([
+      { statusCode: 503, message: 'Integração em manutenção.' },
+      { status: 503, detail: 'Integração em manutenção.' },
+    ])('503 dito pelo Regem → indisponível (%#)', async (corpoDo503) => {
+      regem(json(503, corpoDo503), json(200, { status: 'ok', banco: true }));
+      expect(await conferir()).toEqual({
+        situacao: 'indisponivel',
+        mensagem: 'O Regem respondeu 503: Integração em manutenção.',
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
     });
   });
 });
