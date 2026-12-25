@@ -648,6 +648,110 @@ describe('o estorno que não sai de primeira', () => {
   });
 });
 
+describe('cancelada no Regem, e o Mercado Pago recusa devolver (conta sem saldo)', () => {
+  const cancelarNoRegem = () =>
+    l.totem(() =>
+      l.cancelamento.cancelarPorChave(
+        { idempotencyKey: 'o1' },
+        'o cliente desistiu',
+        'regem',
+      ),
+    );
+  const pedidosAoMercadoPago = () =>
+    l.mp.chamadas.filter((c) => /^POST .*\/refunds$/.test(c)).length;
+
+  beforeEach(async () => {
+    const c = await cobrarNoCartao('o1');
+    l.mp.passarCartao('o1');
+    await statusDoCartao(c.id);
+    await l.vender('o1');
+    l.mp.aoEstornar = 'recusa';
+  });
+
+  it('o GoGeM tenta de novo sozinho; o Regem, que reenvia o aviso, só ouve em que pé está', async () => {
+    const primeira = await cancelarNoRegem();
+    expect(primeira.estorno).toMatchObject({
+      feito: false,
+      situacao: 'processando',
+    });
+    expect(primeira.estorno.mensagem).toContain('não devolva no caixa');
+    for (const minutos of [1, 2, 5, 10]) {
+      await l.passar(minutos * MIN);
+      expect((await cancelarNoRegem()).estorno).toMatchObject({
+        feito: false,
+        situacao: 'processando',
+      });
+    }
+    expect(pedidosAoMercadoPago()).toBe(1);
+
+    l.mp.aoEstornar = 'aprova'; // entrou saldo
+    await l.passar(HORA, MIN);
+
+    expect(l.mp.comALoja('o1')).toBe(0);
+    expect(l.mp.estornos.map((e) => e.chave)).toEqual(['refund_o1_2']);
+    expect((await cancelarNoRegem()).estorno.feito).toBe(true);
+    expect(l.avisos()).toEqual([
+      'O Mercado Pago recusou o estorno de R$ 10,00, venda cancelada no Regem — o GoGeM tenta de novo',
+    ]);
+    expect(l.aoBalcao()).toEqual([
+      [
+        'o1:devolvido',
+        'O Mercado Pago aceitou devolver R$ 10,00, pago no totem em 24/12 — não devolva no caixa.',
+      ],
+    ]);
+  });
+
+  it('recusado todas as vezes: a loja é avisada para devolver, e o reenvio não devolve outra vez', async () => {
+    await cancelarNoRegem();
+    await l.passar(4 * 24 * HORA, 10 * MIN);
+    expect(l.aoBalcao().map(([chave]) => chave)).toEqual(['o1:devolver']);
+    expect(l.conferencia('o1').desfecho).toBe('manual');
+
+    l.mp.aoEstornar = 'aprova'; // o saldo voltou, e a loja já devolveu em dinheiro
+    expect((await cancelarNoRegem()).estorno).toMatchObject({
+      feito: false,
+      situacao: 'negado',
+    });
+    await l.passar(24 * HORA, 10 * MIN);
+    expect(l.mp.estornos).toHaveLength(0);
+  });
+
+  it('sem resposta dele não é recusa: o Regem ouve que está voltando, também no reenvio', async () => {
+    l.mp.foraDoAr = true;
+    for (let vez = 0; vez < 2; vez++) {
+      expect((await cancelarNoRegem()).estorno).toMatchObject({
+        feito: true,
+        situacao: 'processando',
+      });
+    }
+    l.mp.foraDoAr = false;
+    l.mp.aoEstornar = 'aprova';
+    await l.passar(30 * MIN);
+    expect(l.mp.estornos).toHaveLength(1);
+    expect(l.mp.comALoja('o1')).toBe(0);
+  });
+
+  it('o totem já mandou o cliente ao balcão: o cancelamento no Regem, depois, não devolve outra vez', async () => {
+    await l.pedirEstorno('o1', 'o cupom não imprimiu');
+    l.mp.aoEstornar = 'aprova';
+    const r = await cancelarNoRegem();
+    expect(r.estorno).toMatchObject({ feito: false, situacao: 'negado' });
+    expect(r.estorno.mensagem).toContain('devolva ao cliente por outro meio');
+    await l.passar(24 * HORA, 10 * MIN);
+    expect(l.mp.estornos).toHaveLength(0);
+  });
+
+  it('o Regem pediu primeiro e o totem mandou o cliente ao balcão: a rotina para', async () => {
+    await cancelarNoRegem();
+    const r = await l.pedirEstorno('o1', 'o cupom não imprimiu');
+    expect(r.estorno.situacao).toBe('negado');
+    l.mp.aoEstornar = 'aprova';
+    await l.passar(24 * HORA, 10 * MIN);
+    expect(l.mp.estornos).toHaveLength(0);
+    expect(l.conferencia('o1').desfecho).toBe('manual');
+  });
+});
+
 describe('a corrida entre "aprovado" e "o totem desistiu"', () => {
   it('só uma das duas vale, em qualquer ordem', async () => {
     for (let i = 0; i < 40; i++) {

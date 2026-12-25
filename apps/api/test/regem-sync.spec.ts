@@ -614,6 +614,25 @@ function makeInbound() {
   return { service, prisma, imports, publicacao, cancelamento };
 }
 
+it.each([
+  [{ dispSegueRegem: 'false', precoSegueRegem: 'true' }, false],
+  [{ dispSegueRegem: 'true', precoSegueRegem: 'false' }, true],
+  [undefined, true], // o padrão: o totem segue o Regem
+])(
+  'o que acaba no Regem sai do totem? configuração %j → %s',
+  async (config, segue) => {
+    const { service: imports, prisma } = makeImport();
+    prisma.integracao.findFirst.mockResolvedValue(config ? { config } : null);
+    const inbound = new RegemInboundService(
+      prisma as unknown as PrismaService,
+      imports,
+      {} as CatalogoPublicacaoService,
+      {} as import('../src/pagamentos/cancelamento.service').CancelamentoService,
+    );
+    expect(await inbound.disponibilidadeSegueRegem()).toBe(segue);
+  },
+);
+
 describe('RegemInboundService.publicar (botão "Publicar no GoGeM")', () => {
   beforeEach(() => vi.clearAllMocks());
 

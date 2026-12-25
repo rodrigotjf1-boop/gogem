@@ -17,16 +17,29 @@ O totem pergunta `POST /vendas/conferir` (`{ itens, totalCentavos, taxaServicoPc
 { "itens": [ { "codigoPdv": "10", "quantidade": 1 } ], "totalCentavos": 700 }
 
 // resposta: sempre 200 quando deu para conferir
-{ "confere": true, "totalCentavos": 700 }
-{ "confere": false, "code": "TOTAL_DIFERENTE_DO_COBRADO", "message": "…" }   // ou CODIGO_NAO_ENCONTRADO
+{ "confere": true, "totalCentavos": 700, "pausados": [] }                    // pausados: aviso, não recusa (abaixo)
+{ "confere": false, "code": "TOTAL_DIFERENTE_DO_COBRADO", "message": "…" }   // ou CODIGO_NAO_ENCONTRADO, NOTA_FISCAL_NAO_SAIRIA
 ```
 
 | O que o Regem responde | O totem |
 |---|---|
-| `confere: true` | cobra |
+| `confere: true` | cobra, a não ser que um item tenha acabado (abaixo) |
 | `confere: false` | **não cobra**: explica ao cliente, busca o cardápio novo e volta à escolha |
+| `confere: false` com `NOTA_FISCAL_NAO_SAIRIA` (certificado vencido, cadastro fiscal incompleto) | **não cobra** cartão nem PIX: sem o cupom, a venda paga seria desfeita e estornada. O pedido para pagar no caixa segue, e a DMS é avisada |
 | nada (rede, ou 502/503/504) e o `/health` dele também não responde; ou credencial recusada (401); ou limite de chamadas | **não cobra**: "espere um minuto e tente de novo" |
 | 404 (Regem sem a rota), 400, 403, 500, resposta estranha, ou só a conferência lenta | cobra: não se sabe, e a conferência sozinha nunca para a loja |
+
+**O item que acabou enquanto o cliente montava o pedido.** O totem relê o que está à venda de minuto em minuto; nesse
+meio-tempo ele ainda mostra o que a loja acabou de tirar. A conferência barra em dois casos, e o totem então atualiza o
+cardápio e tira o item do pedido:
+
+- o cardápio do GoGeM já diz que saiu (produto, categoria ou adicional);
+- o Regem diz que saiu (`pausados`: acabou no estoque, pausado para o totem, fora do cardápio, opção esgotada) **e** o
+  cardápio do GoGeM, buscado na hora, confirma. Sem a confirmação a venda segue: o totem não teria como tirar o item, e o
+  cliente ficaria sem saída.
+
+Na loja que decide a venda pelo painel do GoGeM ("Disponibilidade segue o Regem" desligado), `pausados` não conta. Falha ao
+ler o cardápio nunca impede a venda.
 
 A loja sem a integração com o Regem segue como sempre. O preço que muda **entre** a conferência e o fim do pagamento
 (1 a 3 minutos) ainda é recusado na venda, e o valor volta.
@@ -54,8 +67,18 @@ aceita o cancelamento enquanto a cobrança não apareceu na tela dela; depois, c
 
 ## 3. Estorno: "pedido" não é "voltou"
 
-`estornoStatus`: `pedir` → `pedido` → `feito`, ou `negado`. Recusa do Mercado Pago é tentada de novo em 30 min, 2 h, 6 h,
-12 h e 24 h; depois fica com uma pessoa. O mesmo pagamento usa sempre a mesma chave de estorno: não volta em dobro.
+`estornoStatus`: `pedir` → `pedido` → `feito`, ou `negado`. Sem resposta do Mercado Pago, o pedido se repete com a mesma
+chave: não volta em dobro. Depois de uma **recusa**, a tentativa seguinte leva outra chave, e quem resolve depende de onde
+o cancelamento nasceu:
+
+| Quem pediu | O Mercado Pago recusou |
+|---|---|
+| a rotina (pagou depois de o totem desistir) e o cancelamento feito **no Regem** | a rotina tenta em 30 min, 2 h, 6 h, 12 h e 24 h; depois fica com uma pessoa, com o aviso `:devolver` |
+| o totem, e a venda desfeita por falta de nota | o balcão devolve na hora; a rotina não tenta mais |
+| o painel do GoGeM (loja sem Regem) | o balcão devolve; "Cancelar" outra vez pede de novo |
+
+Quem devolve é um só. O Regem reenvia o aviso do cancelamento por dias: depois de uma recusa, esse aviso só ouve em que pé
+está, e nada é pedido ao Mercado Pago por ele. Se pedisse, devolveria também o que o balcão já devolveu.
 
 ## 4. Onde a loja e a DMS veem
 

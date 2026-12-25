@@ -35,6 +35,7 @@ function montar(
     {} as any,
     { vendida: vi.fn().mockResolvedValue(undefined) } as any,
     {} as any,
+    {} as any,
   );
   return {
     service,

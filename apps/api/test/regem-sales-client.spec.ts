@@ -171,7 +171,7 @@ describe('RegemSalesClient.conferirVenda — não cobra o que o Regem não receb
 
   it('o Regem respondeu: repassa o que ele disse', async () => {
     responde(200, { confere: true, totalCentavos: 1000 });
-    expect(await conferir()).toEqual({ situacao: 'confere' });
+    expect(await conferir()).toEqual({ situacao: 'confere', pausados: [] });
     expect(String(vi.mocked(fetch).mock.calls[0][0])).toBe(
       'https://regem/api/v1/vendas/externa-pdv/conferir',
     );
@@ -214,6 +214,16 @@ describe('RegemSalesClient.conferirVenda — não cobra o que o Regem não receb
       }),
     ).toEqual({ situacao: 'nao_se_sabe' });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('o que a loja tirou do totem vem junto; campo estranho vale como nenhum', async () => {
+    responde(200, { confere: true, pausados: [' 10 ', 7, null, '', '3001'] });
+    expect(await conferir()).toEqual({
+      situacao: 'confere',
+      pausados: ['10', '3001'],
+    });
+    responde(200, { confere: true, pausados: 'X1' });
+    expect(await conferir()).toEqual({ situacao: 'confere', pausados: [] });
   });
 
   // A venda usa a mesma credencial: seria recusada também, com o cliente já pago.

@@ -11,6 +11,7 @@ import {
   RegemRecusouError,
   type RegemSalesClient,
 } from '../src/integracoes/regem/regem-sales.client';
+import type { CatalogoPublicacaoService } from '../src/catalogo/catalogo-publicacao.service';
 import type { RegemInboundService } from '../src/integracoes/regem/regem-inbound.service';
 import type { CancelamentoService } from '../src/pagamentos/cancelamento.service';
 import type { ConferenciaRegistro } from '../src/pagamentos/conferencia-registro.service';
@@ -73,15 +74,27 @@ function makeService() {
   };
   const inbound = {
     atualizarCardapio: vi.fn().mockResolvedValue({ alterados: 1 }),
+    disponibilidadeSegueRegem: vi.fn().mockResolvedValue(true),
   };
+  // Tudo à venda no cardápio do GoGeM.
+  const catalogo = { foraDaVenda: vi.fn().mockResolvedValue([]) };
   const service = new VendasService(
     prisma as unknown as PrismaService,
     regem as unknown as RegemSalesClient,
     cancelamento as unknown as CancelamentoService,
     conferencia as unknown as ConferenciaRegistro,
     inbound as unknown as RegemInboundService,
+    catalogo as unknown as CatalogoPublicacaoService,
   );
-  return { service, prisma, regem, cancelamento, conferencia, inbound };
+  return {
+    service,
+    prisma,
+    regem,
+    cancelamento,
+    conferencia,
+    inbound,
+    catalogo,
+  };
 }
 
 /** Junta os args de TODAS as escritas Prisma para inspeção de tenantId. */
@@ -585,6 +598,25 @@ describe('VendasService.registrarVendaTotem — DINHEIRO → retirada', () => {
     );
   });
 
+  // A nota deste pedido sai no caixa: sem o CPF aqui, ela saía sem ele, e o cliente já o tinha digitado.
+  it('o CPF digitado no totem vai com o pedido pago no caixa', async () => {
+    const { service, prisma, regem } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue(null);
+    prisma.pedido.create.mockResolvedValue({ id: 'p-9' });
+    regem.lancarTotemDinheiro.mockResolvedValue({ senha: 77 });
+    const pagamentos = [{ forma: 'dinheiro', valor: 3390 }];
+
+    await service.registrarVendaTotem(
+      CTX,
+      dto({ pagamentos, cpf: '11122233344' }),
+    );
+    await service.registrarVendaTotem(CTX, dto({ pagamentos, cpf: '' }));
+
+    const [com, sem] = regem.lancarTotemDinheiro.mock.calls.map((c) => c[0]);
+    expect(com.cpf).toBe('11122233344');
+    expect(sem.cpf).toBeUndefined(); // não digitou: o campo nem vai
+  });
+
   // ERR-015 — antes: 201 com a senha local e NINGUÉM reenviava; o pedido nunca chegava ao
   // balcão. Agora o erro volta ao totem (503) e a fila dele reenvia com a mesma chave.
   it('relay dinheiro falhando → grava falha e devolve 503 (a fila do totem reenvia)', async () => {
@@ -701,7 +733,10 @@ describe('VendasService.conferirVendaTotem — antes de cobrar', () => {
 
   it('confere → segue, e nada é registrado', async () => {
     const { service, regem, prisma } = makeService();
-    regem.conferirVenda.mockResolvedValue({ situacao: 'confere' });
+    regem.conferirVenda.mockResolvedValue({
+      situacao: 'confere',
+      pausados: [],
+    });
     const r = await service.conferirVendaTotem(CTX, pedido());
     expect(r.confere).toBe(true);
     expect(todasEscritas(prisma)).toBe('[]');
@@ -742,6 +777,129 @@ describe('VendasService.conferirVendaTotem — antes de cobrar', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('o cupom fiscal não sairia → não cobra cartão nem PIX, e o pedido pago no caixa segue', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, regem, conferencia, inbound } = makeService();
+      regem.conferirVenda.mockResolvedValue({
+        situacao: 'nao_confere',
+        codigo: 'NOTA_FISCAL_NAO_SAIRIA',
+        mensagem: 'O certificado digital venceu em 20/12/2026',
+      });
+      const r = await service.conferirVendaTotem(CTX, pedido());
+      expect(r).toEqual({
+        confere: false,
+        motivo: expect.stringMatching(/cupom fiscal.*caixa.*nada foi cobrado/),
+        // É por aqui que o totem deixa passar o dinheiro: a nota dele sai no caixa.
+        tentarDeNovo: true,
+      });
+      expect(r.motivo).not.toContain('certificado'); // o texto técnico fica para a DMS
+      expect(inbound.atualizarCardapio).not.toHaveBeenCalled(); // não é o cardápio
+
+      // Ele pergunta de novo em segundos: um aviso à DMS a cada 5 min, e não um por pergunta.
+      await service.conferirVendaTotem(CTX, pedido());
+      expect(conferencia.alertar).toHaveBeenCalledTimes(1);
+      expect(conferencia.alertar.mock.calls[0][0]).toMatchObject({
+        mensagem: expect.stringContaining('O certificado digital venceu'),
+      });
+      // …e um motivo não cala o outro.
+      regem.conferirVenda.mockResolvedValue({
+        situacao: 'indisponivel',
+        mensagem: 'O Regem respondeu 503',
+      });
+      await service.conferirVendaTotem(CTX, pedido());
+      expect(conferencia.alertar).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // O totem relê o cardápio de minuto em minuto: nesse meio, o cliente pagava pelo que tinha acabado.
+  describe('um item do pedido acabou e o totem ainda o mostra', () => {
+    const acabou = { codigo: 'X1', nome: 'Bacon', aindaAVenda: false };
+    const confere = (pausados: string[]) => ({ situacao: 'confere', pausados });
+
+    it('o GoGeM já sabe → não cobra, sem precisar do Regem', async () => {
+      for (const doRegem of [confere([]), { situacao: 'nao_se_sabe' }]) {
+        const { service, regem, catalogo, inbound, conferencia } =
+          makeService();
+        regem.conferirVenda.mockResolvedValue(doRegem);
+        catalogo.foraDaVenda.mockResolvedValue([acabou]);
+        // Sem `tentarDeNovo`: é o que faz o totem buscar o cardápio e tirar o item do pedido.
+        expect(await service.conferirVendaTotem(CTX, pedido())).toEqual({
+          confere: false,
+          motivo:
+            '“Bacon” acabou agora e saiu do cardápio. Refaça o pedido, por favor — nada foi cobrado.',
+        });
+        expect(catalogo.foraDaVenda).toHaveBeenCalledWith(['X1']);
+        expect(inbound.atualizarCardapio).not.toHaveBeenCalled();
+        expect(conferencia.alertar).not.toHaveBeenCalled(); // acabar um item é do dia a dia
+      }
+    });
+
+    it('só o Regem sabe → busca o cardápio antes de responder, e aí não cobra', async () => {
+      const { service, regem, catalogo, inbound } = makeService();
+      regem.conferirVenda.mockResolvedValue(confere(['X1']));
+      inbound.atualizarCardapio.mockImplementation(() => {
+        catalogo.foraDaVenda.mockResolvedValue([
+          acabou,
+          { codigo: 'X2', nome: 'Cheddar', aindaAVenda: false },
+        ]);
+        return Promise.resolve({ alterados: 2 });
+      });
+      const r = await service.conferirVendaTotem(CTX, pedido());
+      expect(inbound.atualizarCardapio).toHaveBeenCalledWith(CTX.tenantId);
+      expect(r.confere).toBe(false);
+      expect(r.motivo).toContain(
+        '“Bacon”, “Cheddar” acabaram agora e saíram do cardápio',
+      );
+    });
+
+    it('o cardápio do GoGeM segue vendendo depois da busca → cobra: o totem não tiraria o item', async () => {
+      const { service, regem, inbound } = makeService();
+      regem.conferirVenda.mockResolvedValue(confere(['X1']));
+      expect((await service.conferirVendaTotem(CTX, pedido())).confere).toBe(
+        true,
+      );
+      expect(inbound.atualizarCardapio).toHaveBeenCalledTimes(1);
+    });
+
+    it('o mesmo código à venda noutro lugar → só barra se o Regem disser que é o deste pedido', async () => {
+      const { service, regem, catalogo, inbound } = makeService();
+      catalogo.foraDaVenda.mockResolvedValue([
+        { ...acabou, aindaAVenda: true },
+      ]);
+      regem.conferirVenda.mockResolvedValue(confere([]));
+      expect((await service.conferirVendaTotem(CTX, pedido())).confere).toBe(
+        true,
+      );
+      regem.conferirVenda.mockResolvedValue(confere(['X1']));
+      expect((await service.conferirVendaTotem(CTX, pedido())).confere).toBe(
+        false,
+      );
+      // A loja que decide pelo painel do GoGeM mantém à venda o que o Regem pausou.
+      inbound.disponibilidadeSegueRegem.mockResolvedValue(false);
+      expect((await service.conferirVendaTotem(CTX, pedido())).confere).toBe(
+        true,
+      );
+      expect(inbound.atualizarCardapio).not.toHaveBeenCalled();
+    });
+
+    it('não deu para ler o cardápio → segue com a venda', async () => {
+      const { service, regem, catalogo, inbound } = makeService();
+      regem.conferirVenda.mockResolvedValue(confere(['X1']));
+      catalogo.foraDaVenda.mockRejectedValue(new Error('banco fora'));
+      expect((await service.conferirVendaTotem(CTX, pedido())).confere).toBe(
+        true,
+      );
+      catalogo.foraDaVenda.mockResolvedValue([acabou]);
+      inbound.disponibilidadeSegueRegem.mockRejectedValue(new Error('banco'));
+      expect((await service.conferirVendaTotem(CTX, pedido())).confere).toBe(
+        true,
+      );
+    });
   });
 
   // O caso de 21/12/2026: o cliente pagou R$ 103 por uma venda que o Regem somou em R$ 157.

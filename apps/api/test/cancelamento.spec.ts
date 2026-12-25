@@ -45,6 +45,7 @@ function makeService() {
   const conferencia = {
     estornoPedido: vi.fn().mockResolvedValue(undefined),
     estornoComOBalcao: vi.fn().mockResolvedValue(undefined),
+    recusaDoEstorno: vi.fn().mockResolvedValue(null),
     alertar: vi.fn().mockResolvedValue(undefined),
   };
   const service = new CancelamentoService(
@@ -192,6 +193,136 @@ describe('CancelamentoService', () => {
     expect(conferencia.alertar.mock.calls[0][0].mensagem).toContain(
       'R$ 30,00 — devolver no balcão',
     );
+  });
+
+  // O Regem diz ao operador "peço de novo sozinho" e reenvia o aviso por dias. Aqui a resposta era a
+  // oposta, "devolva no balcão": o cliente ficava sem o dinheiro, ou recebia duas vezes.
+  describe('cancelamento feito no REGEM, e o Mercado Pago recusa', () => {
+    const point = {
+      id: 'pp4',
+      status: 'approved',
+      paymentId: 'MP9',
+      tipo: 'debito',
+      amountCents: 3000,
+    };
+
+    it('a rotina assume, e o operador ouve que não é para devolver no caixa', async () => {
+      const { service, prisma, gw, conferencia } = makeService();
+      prisma.pedido.findFirst.mockResolvedValue({ ...PEDIDO });
+      prisma.pointPayment.findFirst.mockResolvedValue(point);
+      gw.reembolsar.mockRejectedValue(new PspRecusouError(400, 'sem saldo'));
+
+      const res = await service.cancelarPorChave(
+        { idempotencyKey: 'idem1' },
+        'x',
+        'regem',
+      );
+
+      expect(res.estorno).toMatchObject({
+        feito: false,
+        situacao: 'processando',
+      });
+      expect(res.estorno.mensagem).toContain('sem saldo');
+      expect(res.estorno.mensagem).toContain('não devolva no caixa');
+      expect(conferencia.estornoPedido).toHaveBeenCalledWith({
+        orderId: 'idem1',
+        meio: 'point',
+        amountCents: 3000,
+        aceito: false,
+        recusado: true,
+      });
+      expect(conferencia.estornoComOBalcao).not.toHaveBeenCalled();
+      expect(conferencia.alertar.mock.calls[0][0].mensagem).toContain(
+        'o GoGeM tenta de novo',
+      );
+    });
+
+    it.each([
+      ['recusado', 'processando', 'não devolva no caixa'],
+      ['com_uma_pessoa', 'negado', 'devolva ao cliente por outro meio'],
+    ])(
+      'o aviso reenviado (%s) só ouve em que pé está: nada se pede ao Mercado Pago',
+      async (recusa, situacao, texto) => {
+        const { service, prisma, gw, conferencia } = makeService();
+        prisma.pedido.findFirst.mockResolvedValue({
+          ...PEDIDO,
+          status: 'cancelado',
+        });
+        prisma.pointPayment.findFirst.mockResolvedValue(point);
+        conferencia.recusaDoEstorno.mockResolvedValue(recusa);
+
+        const res = await service.cancelarPorChave(
+          { idempotencyKey: 'idem1' },
+          'x',
+          'regem',
+        );
+
+        expect(gw.reembolsar).not.toHaveBeenCalled();
+        expect(res.estorno).toMatchObject({ feito: false, situacao });
+        expect(res.estorno.mensagem).toContain(texto);
+        expect(conferencia.alertar).not.toHaveBeenCalled();
+      },
+    );
+
+    it('servidor da loja (a nuvem só tem o pagamento): vale o mesmo', async () => {
+      const { service, prisma, gw, conferencia } = makeService();
+      prisma.pedido.findFirst.mockResolvedValue(null);
+      prisma.pointPayment.findFirst.mockResolvedValue({
+        ...point,
+        createdAt: new Date(),
+      });
+      gw.reembolsar.mockRejectedValue(new PspRecusouError(400, 'sem saldo'));
+
+      const res = await service.cancelarPorChave(
+        { idempotencyKey: 'idem1' },
+        'x',
+        'regem',
+      );
+
+      expect(res.estorno.situacao).toBe('processando');
+      expect(conferencia.estornoComOBalcao).not.toHaveBeenCalled();
+    });
+
+    it('já devolvido: responde que voltou, mesmo com uma recusa antes', async () => {
+      const { service, prisma, gw, conferencia } = makeService();
+      prisma.pedido.findFirst.mockResolvedValue({
+        ...PEDIDO,
+        status: 'cancelado',
+      });
+      prisma.pointPayment.findFirst.mockResolvedValue({
+        ...point,
+        status: 'refunded',
+      });
+      conferencia.recusaDoEstorno.mockResolvedValue('recusado');
+
+      const res = await service.cancelarPorChave(
+        { idempotencyKey: 'idem1' },
+        'x',
+        'regem',
+      );
+
+      expect(res.estorno.feito).toBe(true);
+      expect(gw.reembolsar).not.toHaveBeenCalled();
+    });
+
+    it('o totem e o painel continuam pedindo na hora, com recusa antes ou não', async () => {
+      const { service, prisma, gw, conferencia } = makeService();
+      prisma.pedido.findFirst.mockResolvedValue({
+        ...PEDIDO,
+        status: 'cancelado',
+      });
+      prisma.pointPayment.findFirst.mockResolvedValue({
+        ...point,
+        createdAt: new Date(),
+      });
+      conferencia.recusaDoEstorno.mockResolvedValue('com_uma_pessoa');
+      gw.reembolsar.mockResolvedValue({ refundId: 'R', status: 'approved' });
+
+      await service.cancelarPorId('ped1', 'x', 'admin');
+      await service.estornarPorOrder('idem1', 'x', 'totem');
+
+      expect(gw.reembolsar).toHaveBeenCalledTimes(2);
+    });
   });
 
   // Antes isto dizia "falhou, devolva no balcão" com o pedido de estorno a caminho do cartão: o

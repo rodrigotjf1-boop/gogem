@@ -49,8 +49,8 @@ export const LIMITE_DA_RECUPERACAO_MS = 30 * MIN;
 /** Quando a rotina olha de novo o estorno que o Mercado Pago aceitou (minutos). */
 const ESCADA_DO_ESTORNO_MIN = [2, 5, 15, 30, 60];
 
-/** Depois de cada recusa do estorno pedido pela rotina, quanto esperar para tentar de novo. */
-const ESPERA_APOS_RECUSA_MIN: readonly (number | undefined)[] = [
+/** Depois de cada recusa do estorno, quanto a rotina espera para tentar de novo. */
+const ESPERA_APOS_RECUSA_MIN: readonly [number, ...(number | undefined)[]] = [
   30,
   2 * 60,
   6 * 60,
@@ -250,15 +250,21 @@ export class ConferenciaRegistro {
     amountCents: number;
     aceito: boolean;
     refundId?: string | null;
+    /** Ele respondeu que NÃO, e ninguém devolve no balcão: a rotina tenta mais tarde, com outra chave. */
+    recusado?: boolean;
   }): Promise<void> {
     const agora = new Date();
     const dados = {
       estornoStatus: e.aceito ? 'pedido' : 'pedir',
       estornoPedidoEm: agora,
       ...(e.refundId ? { estornoId: e.refundId } : {}),
+      ...(e.recusado ? { estornoTentativas: 1, alertadoEm: agora } : {}),
       proximaEm: e.aceito
         ? proximaDoEstorno(0)
-        : new Date(agora.getTime() + 20 * SEG),
+        : new Date(
+            agora.getTime() +
+              (e.recusado ? ESPERA_APOS_RECUSA_MIN[0] * MIN : 20 * SEG),
+          ),
       tentativas: 0,
       desfecho: null,
       encerradoEm: null,
@@ -293,6 +299,18 @@ export class ConferenciaRegistro {
         encerradoEm: agora,
       },
     });
+  }
+
+  /** O Mercado Pago já recusou este estorno? Diz com quem ele ficou; `null` = sem recusa. */
+  async recusaDoEstorno(orderId: string): Promise<DepoisDaRecusa | null> {
+    const c = await this.prisma.pagamentoConferencia.findFirst({
+      where: { orderId },
+      select: { estornoStatus: true, estornoTentativas: true },
+    });
+    if (c?.estornoStatus === 'negado') return 'com_uma_pessoa';
+    return c?.estornoStatus === 'pedir' && c.estornoTentativas > 0
+      ? 'recusado'
+      : null;
   }
 
   // ─── Para a rotina ─────────────────────────────────────────────────────────

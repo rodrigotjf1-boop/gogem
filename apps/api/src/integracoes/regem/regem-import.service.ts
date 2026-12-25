@@ -149,17 +149,9 @@ export class RegemImportService {
     const alvo = await this.cardapios.resolverAlvo(cardapioId);
     const catalogo = await this.client.fetchCatalogo();
 
-    // Fonte da verdade configurável (por loja): por padrão o Regem espelha
-    // preço e disponibilidade; a loja pode desligar cada um p/ gerir no GoGeM.
-    const integ = await this.prisma.integracao.findFirst({
-      where: { tipo: 'regem' },
-    });
-    const cfg = (integ?.config ?? {}) as {
-      precoSegueRegem?: string;
-      dispSegueRegem?: string;
-    };
-    const precoSegue = cfg.precoSegueRegem !== 'false'; // default: espelha
-    const dispSegue = cfg.dispSegueRegem !== 'false';
+    const segue = await this.oQueSegueORegem();
+    const precoSegue = segue.preco;
+    const dispSegue = segue.disponibilidade;
 
     // Estado desejado (a partir do Regem), por id do produto e por código PDV.
     const porId = new Map<string, Desejado>();
@@ -262,6 +254,27 @@ export class RegemImportService {
     }
     alterados += await this.sincronizarOpcoes(alvo, catalogo, dispSegue);
     return { verificados, alterados };
+  }
+
+  /**
+   * Fonte da verdade configurável (por loja): por padrão o Regem espelha preço e disponibilidade; a
+   * loja pode desligar cada um para gerir no GoGeM.
+   */
+  async oQueSegueORegem(): Promise<{
+    preco: boolean;
+    disponibilidade: boolean;
+  }> {
+    const integ = await this.prisma.integracao.findFirst({
+      where: { tipo: 'regem' },
+    });
+    const cfg = (integ?.config ?? {}) as {
+      precoSegueRegem?: string;
+      dispSegueRegem?: string;
+    };
+    return {
+      preco: cfg.precoSegueRegem !== 'false',
+      disponibilidade: cfg.dispSegueRegem !== 'false',
+    };
   }
 
   /**

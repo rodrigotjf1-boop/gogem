@@ -40,6 +40,14 @@ export interface DisponibilidadeAoVivo {
   opcoesIndisponiveis: string[];
 }
 
+/** Um código PDV que não está à venda no cardápio ativo. */
+export interface ForaDaVenda {
+  codigo: string;
+  nome: string;
+  /** O mesmo código segue à venda noutro lugar: o produto solto e o adicional, ou outra etapa. */
+  aindaAVenda: boolean;
+}
+
 /** Metadados de uma versão (sem o corpo do snapshot). */
 export interface VersaoMeta {
   id: string;
@@ -214,6 +222,50 @@ export class CatalogoPublicacaoService {
       categoriasPausadas: categorias.map((c) => c.id),
       opcoesIndisponiveis: opcoes.map((o) => o.id),
     };
+  }
+
+  /**
+   * Destes códigos PDV, os que saíram da venda no cardápio ativo — a régua de
+   * `disponibilidadeAoVivo`, que o totem só relê de minuto em minuto. Código que não está no
+   * cardápio não entra na lista: aqui só se responde pelo que se conhece.
+   */
+  async foraDaVenda(codigos: string[]): Promise<ForaDaVenda[]> {
+    const cardapioId = await this.cardapios.ativoId();
+    const [produtos, opcoes] = await Promise.all([
+      this.prisma.produto.findMany({
+        where: { cardapioId },
+        select: {
+          nome: true,
+          disponivel: true,
+          externalRefs: true,
+          categoria: { select: { pausada: true } },
+        },
+      }),
+      this.prisma.complementoOpcao.findMany({
+        where: { grupo: { produtos: { some: { produto: { cardapioId } } } } },
+        select: { nome: true, disponivel: true, externalRefs: true },
+      }),
+    ]);
+    const lugares = [
+      ...produtos.map((p) => ({
+        nome: p.nome,
+        codigo: codigoPdvRegem(p.externalRefs),
+        aVenda: p.disponivel && !p.categoria?.pausada,
+      })),
+      ...opcoes.map((o) => ({
+        nome: o.nome,
+        codigo: codigoPdvRegem(o.externalRefs),
+        aVenda: o.disponivel,
+      })),
+    ];
+    return [...new Set(codigos.map((c) => c.trim()))].flatMap((codigo) => {
+      const daqui = lugares.filter((l) => l.codigo === codigo);
+      const saiu = daqui.find((l) => !l.aVenda);
+      if (!saiu) return [];
+      return [
+        { codigo, nome: saiu.nome, aindaAVenda: daqui.some((l) => l.aVenda) },
+      ];
+    });
   }
 
   /** Próxima versão do tenant: `max(versao) + 1` (1 na primeira publicação). */

@@ -570,3 +570,70 @@ describe('CatalogoPublicacaoService — disponibilidade ao vivo', () => {
     );
   });
 });
+
+describe('CatalogoPublicacaoService.foraDaVenda — antes de cobrar', () => {
+  const produto = (
+    nome: string,
+    codigo: string,
+    disponivel: boolean,
+    pausada?: boolean,
+  ) => ({
+    nome,
+    disponivel,
+    externalRefs: [{ sistema: 'regem', codigo_pdv: codigo }],
+    categoria: pausada === undefined ? null : { pausada },
+  });
+  const opcao = (nome: string, codigo: string, disponivel: boolean) => ({
+    nome,
+    disponivel,
+    externalRefs: [{ sistema: 'regem', codigo_pdv: codigo }],
+  });
+
+  it('produto pausado, categoria pausada e adicional pausado; o resto não entra', async () => {
+    const { service, prisma } = makeService();
+    prisma.produto.findMany.mockResolvedValue([
+      produto('X-Salada', '10', true, false),
+      produto('X-Bacon', '11', false, false),
+      produto('Suco', '12', true, true),
+      { ...produto('Sem código', '', false), externalRefs: [] },
+    ]);
+    prisma.complementoOpcao.findMany.mockResolvedValue([
+      opcao('Cheddar', '3001', true),
+      opcao('Bacon', '3002', false),
+    ]);
+
+    const fora = await service.foraDaVenda([
+      '10',
+      ' 11 ',
+      '12',
+      '3001',
+      '3002',
+      '3002',
+      'desconhecido',
+    ]);
+
+    expect(fora).toEqual([
+      { codigo: '11', nome: 'X-Bacon', aindaAVenda: false },
+      { codigo: '12', nome: 'Suco', aindaAVenda: false },
+      { codigo: '3002', nome: 'Bacon', aindaAVenda: false },
+    ]);
+    // Só o cardápio que o totem lê.
+    expect(prisma.produto.findMany.mock.calls[0][0].where).toEqual({
+      cardapioId: 'card-1',
+    });
+    expect(prisma.complementoOpcao.findMany.mock.calls[0][0].where).toEqual({
+      grupo: { produtos: { some: { produto: { cardapioId: 'card-1' } } } },
+    });
+  });
+
+  it('o mesmo código à venda noutro lugar vem marcado', async () => {
+    const { service, prisma } = makeService();
+    prisma.produto.findMany.mockResolvedValue([produto('Coca', '2001', true)]);
+    prisma.complementoOpcao.findMany.mockResolvedValue([
+      opcao('Coca do combo', '2001', false),
+    ]);
+    expect(await service.foraDaVenda(['2001'])).toEqual([
+      { codigo: '2001', nome: 'Coca do combo', aindaAVenda: true },
+    ]);
+  });
+});
