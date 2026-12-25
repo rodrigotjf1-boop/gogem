@@ -29,7 +29,7 @@ export function SenhaDoPainel({ totens }: { totens: Dispositivo[] }) {
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
-      <div className="flex min-w-0 flex-1 items-start gap-3">
+      <div className="flex min-w-0 grow basis-64 items-start gap-3">
         <KeyRound className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden />
         <div className="min-w-0 space-y-1 text-sm">
           <p className="font-medium">
@@ -51,7 +51,7 @@ export function SenhaDoPainel({ totens }: { totens: Dispositivo[] }) {
                   : 'Os totens ainda abrem com a senha de fábrica. Defina a da sua loja.'}
           </p>
           {senha.data?.definida && comADeFabrica.length > 0 && (
-            <p className="text-destructive">
+            <p className="text-amber-300">
               Ainda com a de fábrica, até atualizar o app para a 0.6.15:{' '}
               {comADeFabrica.map((d) => d.nome).join(', ')}.
             </p>
