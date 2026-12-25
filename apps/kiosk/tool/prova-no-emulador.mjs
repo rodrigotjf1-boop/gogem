@@ -113,18 +113,20 @@ async function adb(...args) {
 }
 const sh = (comando) => adb('shell', comando);
 
-/** O que está na frente, se a tela está presa e quantas telas do totem estão abertas. */
+/** O que está na frente, se a tela está presa e quantas telas do totem há, abertas e fechando. */
 async function estado() {
   const telas = await sh('dumpsys activity activities');
   const pacote = await sh(`dumpsys package ${PACOTE}`);
+  const doTotem = [
+    ...telas.matchAll(/\* Hist\s+#\d+: ActivityRecord\{(\w+) \S+ (\S+) t-?\d+( f)?/g),
+  ].filter(([, , nome]) => nome === TELA);
+  const quantas = (fechando) =>
+    new Set(doTotem.filter((r) => Boolean(r[3]) === fechando).map((r) => r[1])).size;
   return {
     naFrente: /mResumedActivity: ActivityRecord\{\S+ \S+ (\S+)/.exec(telas)?.[1] ?? null,
     trava: /mLockTaskModeState=(\w+)/.exec(telas)?.[1] ?? null,
-    telas: new Set(
-      [...telas.matchAll(/\* Hist\s+#\d+: ActivityRecord\{(\w+) \S+ (\S+)/g)]
-        .filter(([, , nome]) => nome === TELA)
-        .map(([, registro]) => registro),
-    ).size,
+    telas: quantas(false),
+    fechando: quantas(true),
     versao: Number(/versionCode=(\d+)/.exec(pacote)?.[1] ?? 0),
     processo: (await sh(`pidof ${PACOTE} || true`)).trim(),
   };
@@ -205,6 +207,19 @@ async function desligarELigar(comEleDesligado = () => {}) {
     if (!agora || agora === antes) return false;
     return (await sh('getprop sys.boot_completed').catch(() => '')).trim() === '1';
   });
+}
+
+/**
+ * Enquanto troca o app, o Android tenta reabrir a tela inicial, que é ele, e cada tentativa deixa uma
+ * tela para fechar. Com a trava presa ele não para mais e, em 1 minuto, cai e reinicia (ERR-087).
+ */
+async function conferirATroca(oque, inicio) {
+  const segundos = Math.round((Date.now() - inicio) / 1000);
+  const { fechando } = await estado();
+  console.log(`  ${oque}: ${segundos} s, com ${fechando} tentativa(s) do Android ainda fechando`);
+  const log = await sh('logcat -d -b system -v brief');
+  conferir(!log.includes('Lock Task Mode violation'), 'a tela foi solta antes da troca');
+  await esperar('as tentativas do Android sumirem', 60, async () => (await estado()).fechando === 0);
 }
 
 /** Sem ser dono do aparelho, o Android pergunta se pode fixar a tela. */
@@ -300,13 +315,14 @@ async function prova() {
     await abrirPainel();
     await tocarNoPainel('ATUALIZAR O APP');
     await esperar('a pergunta do Android', 60, noInstalador);
+    await sh('logcat -c || true');
     await tocar('o botão Instalar', comId('android:id/button1'));
     const inicio = Date.now();
     await esperar('a 46 aberta', 120, async () => {
       const e = await estado().catch(() => null);
       return e?.versao === 46 && e.naFrente === TELA;
     });
-    console.log(`  do toque até a versão nova na tela: ${Math.round((Date.now() - inicio) / 1000)} s`);
+    await conferirATroca('do toque até a versão nova na tela', inicio);
     await fixarATela();
     await sinalDa(46, 'confirmacao');
     conferir(true, 'a 46 abriu sozinha depois do toque, pareada, e a tela fixa de novo');
@@ -347,12 +363,13 @@ async function prova() {
     const antes = await estado();
     conferir(antes.versao === 46 && antes.trava === 'LOCKED', 'sem a vez, continua vendendo na 46');
 
+    await sh('logcat -c || true');
     const inicio = Date.now();
     api.vez = { vez: true, motivo: null };
     // As fotos seguidas mostram o que o cliente veria na troca.
     for (let i = 0; i < 8 && (await estado()).versao === 46; i++) await foto('trocando');
     await abertoEPreso(47);
-    console.log(`  da vez até a versão nova na tela: ${Math.round((Date.now() - inicio) / 1000)} s`);
+    await conferirATroca('da vez até a versão nova na tela', inicio);
     await foto('entrou-sozinha');
     await sinalDa(47, 'silencioso');
   });
