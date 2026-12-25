@@ -19,6 +19,19 @@ enum SituacaoEstorno {
   semCobranca,
 }
 
+/// O que dizer ao cliente sobre o dinheiro dele — o mesmo texto na tela e no papel.
+String textoDoEstorno(SituacaoEstorno s) => switch (s) {
+      SituacaoEstorno.feito =>
+        'Seu pagamento foi ESTORNADO. O valor volta para o seu cartão ou conta '
+            'em alguns dias.',
+      SituacaoEstorno.pendente =>
+        'O estorno do seu pagamento está sendo processado. Se preferir, fale com '
+            'um atendente.',
+      SituacaoEstorno.manual =>
+        'Procure um atendente para receber o valor de volta.',
+      SituacaoEstorno.semCobranca => 'Nada foi cobrado.',
+    };
+
 /// A venda foi paga, mas NÃO se concluiu: a NFC-e não foi emitida, o sistema da loja
 /// recusou a venda, ou o cupom fiscal não imprimiu (e a nota foi cancelada). Aqui o
 /// dinheiro volta ao cliente, o pedido sai da fila com o motivo e o gestor é avisado.

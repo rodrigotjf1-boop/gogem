@@ -271,10 +271,15 @@ void main() {
     // Nada de pedido enquanto o PIX não aprova.
     expect(await repo.pendentes(), 0);
 
-    // Encerra o polling para não deixar timer pendente no teardown.
-    container.read(pixProviderProvider).cancelar();
+    // Desistiu: o QR sai da tela NA HORA (ainda seria pago), e volta a escolha da forma.
+    await tester.tap(find.byKey(const ValueKey('pix-cancelar')));
+    await tester.pump();
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.text('CANCELANDO O PAGAMENTO…'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
     await bombear(tester);
+    expect(find.text('Pagamento cancelado'), findsOneWidget);
+    expect(container.read(cartProvider).vazio, isFalse);
   });
 }
 
@@ -311,4 +316,8 @@ class _FakePixGateway implements PixGateway {
     final s = _i < _statuses.length ? _statuses[_i++] : 'pending';
     return PixCharge(id: chargeId, status: s, amountCents: 100);
   }
+
+  @override
+  Future<PixCharge> cancelar(String chargeId) async =>
+      PixCharge(id: chargeId, status: 'cancelled', amountCents: 100);
 }

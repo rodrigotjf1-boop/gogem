@@ -296,6 +296,9 @@ function TelemetriaCelula({ d }: { d: Dispositivo }) {
   if (typeof s?.filaImpressao === 'number' && s.filaImpressao > 0)
     detalhes.push(`fila ${s.filaImpressao}`);
   if (s?.versaoCatalogo != null) detalhes.push(`v${s.versaoCatalogo}`);
+  // Até a 0.6.12 todo totem informava "0.3.0", qualquer que fosse a versão: não diz nada.
+  if (s?.appVersao && s.appVersao !== '0.3.0')
+    detalhes.push(`app ${s.appVersao}`);
   return (
     <div className="flex flex-col gap-0.5">
       <span className="inline-flex items-center gap-1.5 text-xs">

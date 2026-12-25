@@ -9,7 +9,10 @@ describe('normalizarTipoPagamento (forma real do Point)', () => {
   it('mapeia os payment_type_id do MP para pt-BR', () => {
     expect(normalizarTipoPagamento('credit_card')).toBe('credito');
     expect(normalizarTipoPagamento('debit_card')).toBe('debito');
-    expect(normalizarTipoPagamento('prepaid_card')).toBe('pre-pago');
+    // O Regem lê 'pre-pago' como "Pago online": a venda sumia do total de cartões do turno.
+    expect(normalizarTipoPagamento('prepaid_card')).toBe('credito');
+    // O PIX lido na tela da maquininha: cru, o Regem mostrava "A combinar" numa venda paga.
+    expect(normalizarTipoPagamento('bank_transfer')).toBe('pix');
     expect(normalizarTipoPagamento('voucher')).toBe('voucher');
     expect(normalizarTipoPagamento('ticket')).toBe('voucher');
     expect(normalizarTipoPagamento('account_money')).toBe('voucher');
@@ -20,7 +23,7 @@ describe('normalizarTipoPagamento (forma real do Point)', () => {
   });
 
   it('desconhecido → preserva o valor bruto (não perde informação)', () => {
-    expect(normalizarTipoPagamento('bank_transfer')).toBe('bank_transfer');
+    expect(normalizarTipoPagamento('crypto_transfer')).toBe('crypto_transfer');
   });
 
   it('vazio/ausente → "outro"', () => {

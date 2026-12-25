@@ -9,7 +9,8 @@ import 'pix_models.dart';
 /// Provider PIX via PSP (F8). `start()` cria a cobrança, emite o [PixChallenge]
 /// (a tela mostra o QR) e faz POLLING do status até aprovar/expirar/timeout.
 /// Resiliente a rede: erro na consulta NÃO derruba — tenta de novo até o timeout
-/// de exibição (nunca deixa pedido órfão). O cliente pode desistir ([cancelar]).
+/// de exibição (nunca deixa pedido órfão). O cliente pode desistir ([cancelar]): o
+/// QR é cancelado de verdade — antes seguia pagável, com o totem já noutro pedido.
 class PixProvider implements PaymentProvider {
   PixProvider(
     this._gateway, {
@@ -47,6 +48,8 @@ class PixProvider implements PaymentProvider {
     final PixCharge charge;
     try {
       charge = await _gateway.criar(req);
+    } on PaymentException {
+      rethrow; // já diz por quê
     } catch (_) {
       throw const PaymentCommunicationException('não foi possível gerar o PIX');
     }
@@ -64,16 +67,13 @@ class PixProvider implements PaymentProvider {
 
     final inicio = _clock();
     while (true) {
-      if (_cancelado) {
-        return _res(req, PaymentStatus.cancelled, 'Pagamento cancelado');
-      }
+      if (_cancelado) return _abortar(req, charge.id, PaymentStatus.cancelled);
       if (_clock().difference(inicio) >= displayTimeout) {
-        return _res(req, PaymentStatus.timeout, 'Tempo do PIX esgotado');
+        return _abortar(req, charge.id, PaymentStatus.timeout);
       }
       await Future<void>.delayed(pollInterval);
-      if (_cancelado) {
-        return _res(req, PaymentStatus.cancelled, 'Pagamento cancelado');
-      }
+      if (_cancelado) return _abortar(req, charge.id, PaymentStatus.cancelled);
+
       PixCharge atual;
       try {
         atual = await _gateway.status(charge.id);
@@ -87,6 +87,7 @@ class PixProvider implements PaymentProvider {
         case 'expired':
           return _res(req, PaymentStatus.timeout, 'PIX expirou');
         case 'cancelled':
+        case 'refunded': // o servidor já tinha desistido desta cobrança: o valor voltou
           return _res(req, PaymentStatus.cancelled, 'PIX cancelado');
         case 'error':
           return _res(req, PaymentStatus.error, 'Falha no PIX');
@@ -120,6 +121,32 @@ class PixProvider implements PaymentProvider {
 
   void dispose() {
     if (!_events.isClosed) _events.close();
+  }
+
+  /// Cancela o QR e confia na RESPOSTA: se o cliente pagou no último segundo, a venda se
+  /// conclui — dizer "cancelado" seria ele pagar e ficar sem o pedido. Sem resposta, vale a
+  /// desistência: o servidor confere depois e devolve o que tiver sido pago.
+  Future<PaymentResult> _abortar(
+    PaymentRequest req,
+    String chargeId,
+    PaymentStatus status,
+  ) async {
+    _emit(const PaymentStage(PaymentStage.cancelando));
+    try {
+      final fim = await _gateway.cancelar(chargeId);
+      if (fim.aprovado) {
+        return _res(req, PaymentStatus.approved, 'PIX aprovado', txn: chargeId);
+      }
+    } catch (_) {
+      // sem resposta: segue a desistência
+    }
+    return _res(
+      req,
+      status,
+      status == PaymentStatus.timeout
+          ? 'Tempo do PIX esgotado'
+          : 'Pagamento cancelado',
+    );
   }
 
   PaymentResult _res(

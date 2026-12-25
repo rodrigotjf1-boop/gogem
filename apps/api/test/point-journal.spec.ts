@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ConferenciaRegistro } from '../src/pagamentos/conferencia-registro.service';
 import { PointService } from '../src/pagamentos/point.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import type { PspResolver } from '../src/pagamentos/psp/psp-resolver';
@@ -20,12 +21,24 @@ function makeService() {
     resolverPoint: vi.fn(),
     tokenMercadoPago: vi.fn(),
   };
+  const conferencia = {
+    desistir: vi.fn().mockResolvedValue(true),
+    avisar: vi.fn().mockResolvedValue(true),
+  };
   const service = new PointService(
     prisma as unknown as PrismaService,
     pspResolver as unknown as PspResolver,
+    conferencia as unknown as ConferenciaRegistro,
   );
-  return { service, prisma, pspResolver };
+  return { service, prisma, pspResolver, conferencia };
 }
+
+/** A maquininha ainda não pegou a cobrança: o Mercado Pago aceita o cancelamento. */
+const maquininhaLivre = () => ({
+  deviceId: 'dev-1',
+  consultar: vi.fn().mockResolvedValue({ status: 'pending' }),
+  cancelar: vi.fn().mockResolvedValue('cancelada'),
+});
 
 const pp = {
   id: 'pp-1',
@@ -46,10 +59,7 @@ describe('PointService — F10 journal', () => {
   it('cancelar (pending) grava um evento no journal com origem=cancelar', async () => {
     const { service, prisma, pspResolver } = makeService();
     prisma.pointPayment.findFirst.mockResolvedValue({ ...pp });
-    pspResolver.resolverPoint.mockResolvedValue({
-      deviceId: 'dev-1',
-      cancelar: vi.fn().mockResolvedValue(undefined),
-    });
+    pspResolver.resolverPoint.mockResolvedValue(maquininhaLivre());
     prisma.pointPayment.update.mockResolvedValue({
       ...pp,
       status: 'cancelled',
@@ -69,13 +79,31 @@ describe('PointService — F10 journal', () => {
     });
   });
 
+  // "Pedi para cancelar" não é "cancelou": com a cobrança já na tela da maquininha, o cliente ainda
+  // pode pagar. Antes o banco dizia "cancelada" e ninguém mais olhava.
+  it('o Mercado Pago recusou o cancelamento → no banco ela segue aberta; o totem ouve "cancelada"', async () => {
+    const { service, prisma, pspResolver, conferencia } = makeService();
+    prisma.pointPayment.findFirst.mockResolvedValue({ ...pp });
+    pspResolver.resolverPoint.mockResolvedValue({
+      ...maquininhaLivre(),
+      cancelar: vi.fn().mockResolvedValue('recusada'),
+    });
+
+    const res = await service.cancelar('pp-1');
+
+    expect(res.status).toBe('cancelled');
+    expect(prisma.pointPayment.update).not.toHaveBeenCalled();
+    expect(conferencia.desistir).toHaveBeenCalledTimes(1);
+    expect(prisma.pointJournal.create.mock.calls[0][0].data).toMatchObject({
+      status: 'pending',
+      origem: 'cancelar',
+    });
+  });
+
   it('journal é best-effort: falha no create NÃO derruba o cancelamento', async () => {
     const { service, prisma, pspResolver } = makeService();
     prisma.pointPayment.findFirst.mockResolvedValue({ ...pp });
-    pspResolver.resolverPoint.mockResolvedValue({
-      deviceId: 'dev-1',
-      cancelar: vi.fn().mockResolvedValue(undefined),
-    });
+    pspResolver.resolverPoint.mockResolvedValue(maquininhaLivre());
     prisma.pointPayment.update.mockResolvedValue({
       ...pp,
       status: 'cancelled',

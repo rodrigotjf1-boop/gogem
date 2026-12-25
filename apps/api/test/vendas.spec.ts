@@ -1,14 +1,19 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VendasService } from '../src/vendas/vendas.service';
 import type { DeviceCtxInfo } from '../src/vendas/vendas.service';
-import { VendaTotemDto } from '../src/vendas/dto/venda-totem.dto';
+import {
+  ConferirVendaDto,
+  VendaTotemDto,
+} from '../src/vendas/dto/venda-totem.dto';
 import {
   RegemRecusouError,
   type RegemSalesClient,
 } from '../src/integracoes/regem/regem-sales.client';
+import type { RegemInboundService } from '../src/integracoes/regem/regem-inbound.service';
 import type { CancelamentoService } from '../src/pagamentos/cancelamento.service';
+import type { ConferenciaRegistro } from '../src/pagamentos/conferencia-registro.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
 const CTX: DeviceCtxInfo = {
@@ -36,6 +41,8 @@ function makeService() {
       findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      // Reabrir e gravar a falha são condicionais (`count` diz se valeu).
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     // Correção da forma real do cartão consulta o PointPayment; sem cobrança
     // (null) mantém a forma que o totem mandou — não altera os casos abaixo.
@@ -45,6 +52,7 @@ function makeService() {
     lancarVendaExterna: vi.fn(),
     lancarTotemDinheiro: vi.fn(),
     relatarFalha: vi.fn(),
+    conferirVenda: vi.fn().mockResolvedValue({ situacao: 'nao_se_sabe' }),
   };
   const cancelamento = {
     estornarPorOrder: vi.fn().mockResolvedValue({
@@ -58,12 +66,22 @@ function makeService() {
       },
     }),
   };
+  const conferencia = {
+    vendida: vi.fn().mockResolvedValue(undefined),
+    desistir: vi.fn().mockResolvedValue(true),
+    alertar: vi.fn().mockResolvedValue(undefined),
+  };
+  const inbound = {
+    atualizarCardapio: vi.fn().mockResolvedValue({ alterados: 1 }),
+  };
   const service = new VendasService(
     prisma as unknown as PrismaService,
     regem as unknown as RegemSalesClient,
     cancelamento as unknown as CancelamentoService,
+    conferencia as unknown as ConferenciaRegistro,
+    inbound as unknown as RegemInboundService,
   );
-  return { service, prisma, regem, cancelamento };
+  return { service, prisma, regem, cancelamento, conferencia, inbound };
 }
 
 /** Junta os args de TODAS as escritas Prisma para inspeção de tenantId. */
@@ -71,11 +89,13 @@ function todasEscritas(prisma: {
   pedido: {
     create: { mock: { calls: unknown[] } };
     update: { mock: { calls: unknown[] } };
+    updateMany: { mock: { calls: unknown[] } };
   };
 }): string {
   return JSON.stringify([
     ...prisma.pedido.create.mock.calls,
     ...prisma.pedido.update.mock.calls,
+    ...prisma.pedido.updateMany.mock.calls,
   ]);
 }
 
@@ -157,7 +177,8 @@ describe('VendasService.registrarVendaTotem — idempotência local', () => {
     expect(prisma.pedido.update).not.toHaveBeenCalled();
   });
 
-  it('pedido CANCELADO sem resposta do Regem → 409 (a fila do totem para de reenviar)', async () => {
+  // Era 409 — que o totem lê como "já foi processado": imprimia a senha de um pedido que não existe.
+  it('pedido CANCELADO sem resposta do Regem → 200 com cancelado=true (o totem diz que não se concluiu)', async () => {
     const { service, prisma, regem } = makeService();
     prisma.pedido.findFirst.mockResolvedValue({
       id: 'p-1',
@@ -167,10 +188,115 @@ describe('VendasService.registrarVendaTotem — idempotência local', () => {
       regemResposta: null,
     });
 
-    await expect(service.registrarVendaTotem(CTX, dto())).rejects.toMatchObject(
-      { status: 409 },
-    );
+    expect(await service.registrarVendaTotem(CTX, dto())).toEqual({
+      comandaId: '',
+      senha: null,
+      total: null,
+      nfce: null,
+      idempotente: true,
+      cancelado: true,
+    });
     expect(regem.lancarVendaExterna).not.toHaveBeenCalled();
+  });
+
+  // O dinheiro voltou entre a leitura do pedido e a reabertura: vendê-lo daria a comida E o valor.
+  it('a conferência devolveu o dinheiro no meio → não reabre nem vende', async () => {
+    const { service, prisma, regem } = makeService();
+    prisma.pedido.findFirst
+      .mockResolvedValueOnce({ id: 'p-1', status: 'falha' })
+      .mockResolvedValueOnce({
+        id: 'p-1',
+        status: 'cancelado',
+        regemComandaId: null,
+        regemSenha: null,
+        regemResposta: null,
+      });
+    prisma.pedido.updateMany.mockResolvedValue({ count: 0 });
+
+    const res = await service.registrarVendaTotem(CTX, dto());
+
+    expect(prisma.pedido.updateMany.mock.calls[0][0].where).toEqual({
+      id: 'p-1',
+      status: { in: ['falha', 'pendente'] },
+    });
+    expect(res).toMatchObject({ cancelado: true });
+    expect(regem.lancarVendaExterna).not.toHaveBeenCalled();
+  });
+});
+
+// 24/12/2026 — a senha do totem tem série própria no Regem (T), que recomeça todo dia: o NÚMERO dela
+// se repete com o do balcão. Sem a letra, dois clientes esperavam pela mesma "5".
+describe('a senha que o cliente leva tem a letra da série', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('venda paga: "T-5"', async () => {
+    const { service, prisma, regem } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue(null);
+    prisma.pedido.create.mockResolvedValue({ id: 'p-1' });
+    regem.lancarVendaExterna.mockResolvedValue({
+      comandaId: 'cmd-1',
+      senha: 5,
+      senhaPrefixo: 'T',
+    });
+    const res = await service.registrarVendaTotem(CTX, dto());
+    expect(res.senha).toBe('T-5');
+    // No banco fica o número (a coluna é inteira) e a resposta inteira, com a série.
+    const gravado = prisma.pedido.update.mock.calls.at(-1)?.[0].data;
+    expect(gravado.regemSenha).toBe(5);
+    expect(gravado.regemResposta.senhaPrefixo).toBe('T');
+  });
+
+  it('pedido em dinheiro: "T-6"', async () => {
+    const { service, prisma, regem } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue(null);
+    prisma.pedido.create.mockResolvedValue({ id: 'p-1' });
+    regem.lancarTotemDinheiro.mockResolvedValue({
+      comandaId: 'r-1',
+      senha: 6,
+      senhaPrefixo: 'T',
+    });
+    const res = await service.registrarVendaTotem(
+      CTX,
+      dto({ pagamentos: [{ forma: 'dinheiro', valor: 3390 }] }),
+    );
+    expect(res.senha).toBe('T-6');
+  });
+
+  it('reenvio devolve a MESMA senha, com a letra', async () => {
+    const { service, prisma } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue({
+      id: 'p-1',
+      status: 'enviado',
+      regemComandaId: 'cmd-1',
+      regemSenha: 5,
+      regemResposta: { comandaId: 'cmd-1', senha: 5, senhaPrefixo: 'T' },
+    });
+    expect((await service.registrarVendaTotem(CTX, dto())).senha).toBe('T-5');
+  });
+
+  it('nota não emitida: a senha da comanda também vai com a letra', async () => {
+    const { service, prisma, regem } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue(null);
+    prisma.pedido.create.mockResolvedValue({ id: 'p-1' });
+    regem.lancarVendaExterna.mockResolvedValue({
+      comandaId: 'cmd-1',
+      senha: 5,
+      senhaPrefixo: 'T',
+      nfce: { status: 'nao_emitida', erro: null },
+    });
+    expect((await service.registrarVendaTotem(CTX, dto())).senha).toBe('T-5');
+  });
+
+  it('dinheiro sem senha do Regem → a do próprio totem, como antes', async () => {
+    const { service, prisma, regem } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue(null);
+    prisma.pedido.create.mockResolvedValue({ id: 'p-1' });
+    regem.lancarTotemDinheiro.mockResolvedValue({ comandaId: 'r-1' });
+    const res = await service.registrarVendaTotem(
+      CTX,
+      dto({ pagamentos: [{ forma: 'dinheiro', valor: 3390 }] }),
+    );
+    expect(res.senha).toBe(42);
   });
 });
 
@@ -283,6 +409,26 @@ describe('VendasService.registrarVendaTotem — relay de sucesso', () => {
     });
   });
 
+  it('o nome do cliente segue para a cozinha e a TV de senhas', async () => {
+    const { service, prisma, regem } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue(null);
+    prisma.pedido.create.mockResolvedValue({ id: 'p-1' });
+    regem.lancarVendaExterna.mockResolvedValue({ comandaId: 'c', senha: 1 });
+    await service.registrarVendaTotem(CTX, dto({ cliente: 'Ana' }));
+    expect(regem.lancarVendaExterna.mock.calls[0][0].cliente).toBe('Ana');
+  });
+
+  it('venda aceita → a conferência do dinheiro se encerra; se ela falhar, a venda vale igual', async () => {
+    const { service, prisma, regem, conferencia } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue(null);
+    prisma.pedido.create.mockResolvedValue({ id: 'p-1' });
+    regem.lancarVendaExterna.mockResolvedValue({ comandaId: 'c', senha: 1 });
+    conferencia.vendida.mockRejectedValue(new Error('banco fora'));
+    const res = await service.registrarVendaTotem(CTX, dto());
+    expect(conferencia.vendida).toHaveBeenCalledWith('idem-1');
+    expect(res.comandaId).toBe('c');
+  });
+
   it('consumo "viagem" é gravado e repassado ao Regem', async () => {
     const { service, prisma, regem } = makeService();
     prisma.pedido.findFirst.mockResolvedValue(null);
@@ -337,7 +483,7 @@ describe('VendasService.registrarVendaTotem — relay de falha', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('Regem fora (rede/5xx) → grava falha + erro e devolve 503 (o totem reenvia)', async () => {
-    const { service, prisma, regem } = makeService();
+    const { service, prisma, regem, conferencia } = makeService();
     prisma.pedido.findFirst.mockResolvedValue(null);
     prisma.pedido.create.mockResolvedValue({ id: 'p-1' });
     prisma.pedido.update.mockResolvedValue({});
@@ -347,15 +493,19 @@ describe('VendasService.registrarVendaTotem — relay de falha', () => {
       { status: 503, message: expect.stringContaining('Regem 500') },
     );
 
-    const updateData = prisma.pedido.update.mock.calls.at(-1)?.[0].data;
-    expect(updateData.status).toBe('falha');
-    expect(updateData.erro).toContain('Regem 500');
+    // Condicional: a tentativa que falhou não rebaixa a venda que a outra já concluiu.
+    const { where, data } = prisma.pedido.updateMany.mock.calls.at(-1)![0];
+    expect(where).toEqual({ id: 'p-1', status: 'pendente' });
+    expect(data.status).toBe('falha');
+    expect(data.erro).toContain('Regem 500');
+    // Passageiro: a venda ainda vai chegar — ninguém desiste do dinheiro dela.
+    expect(conferencia.desistir).not.toHaveBeenCalled();
   });
 
   // ERR-009 — recusa definitiva virava 500 genérico: o totem insistia para sempre e travava
   // a fila inteira atrás da venda recusada.
   it('Regem RECUSA (400) → 422 com o motivo limpo do Regem (definitivo, não reenvia)', async () => {
-    const { service, prisma, regem } = makeService();
+    const { service, prisma, regem, conferencia } = makeService();
     prisma.pedido.findFirst.mockResolvedValue(null);
     prisma.pedido.create.mockResolvedValue({ id: 'p-1' });
     prisma.pedido.update.mockResolvedValue({});
@@ -373,15 +523,20 @@ describe('VendasService.registrarVendaTotem — relay de falha', () => {
     expect(err.getResponse()).toMatchObject({
       motivo: 'Código(s) PDV não encontrado(s) neste tenant: X9',
     });
-    expect(prisma.pedido.update.mock.calls.at(-1)?.[0].data.status).toBe(
+    expect(prisma.pedido.updateMany.mock.calls.at(-1)?.[0].data.status).toBe(
       'falha',
+    );
+    // O dinheiro volta mesmo que o totem apague antes de pedir: a vez é dele por um minuto.
+    expect(conferencia.desistir).toHaveBeenCalledWith(
+      'idem-1',
+      expect.stringContaining('recusou a venda'),
+      { mesmoAvisado: true, conferirEmMs: 60_000 },
     );
   });
 
   it('reabre um Pedido que falhou antes (mesma chave) em pendente', async () => {
     const { service, prisma, regem } = makeService();
     prisma.pedido.findFirst.mockResolvedValue({ id: 'p-1', status: 'falha' });
-    prisma.pedido.update.mockResolvedValue({ id: 'p-1' });
     regem.lancarVendaExterna.mockResolvedValue({
       comandaId: 'cmd-2',
       senha: 8,
@@ -389,9 +544,11 @@ describe('VendasService.registrarVendaTotem — relay de falha', () => {
 
     const res = await service.registrarVendaTotem(CTX, dto());
 
-    // Não recria: reabre por update (primeiro update = pendente).
+    // Não recria: reabre (a primeira gravação = pendente).
     expect(prisma.pedido.create).not.toHaveBeenCalled();
-    expect(prisma.pedido.update.mock.calls[0][0].data.status).toBe('pendente');
+    expect(prisma.pedido.updateMany.mock.calls[0][0].data.status).toBe(
+      'pendente',
+    );
     expect(res.comandaId).toBe('cmd-2');
   });
 });
@@ -418,6 +575,8 @@ describe('VendasService.registrarVendaTotem — DINHEIRO → retirada', () => {
     expect(regem.lancarVendaExterna).not.toHaveBeenCalled();
     const body = regem.lancarTotemDinheiro.mock.calls[0][0];
     expect(body.idempotencyKey).toBe('idem-1');
+    // Sem isto a cozinha não sabe se embala: a via do dinheiro saía sem MESA nem VIAGEM.
+    expect(body.consumo).toBe('local');
     expect(body.totalCentavos).toBe(3390); // centavos (não reais)
     expect(body.senhaPlataforma).toBe('42');
     expect(res.senha).toBe(77);
@@ -441,7 +600,7 @@ describe('VendasService.registrarVendaTotem — DINHEIRO → retirada', () => {
         dto({ pagamentos: [{ forma: 'dinheiro', valor: 3390 }] }),
       ),
     ).rejects.toMatchObject({ status: 503 });
-    expect(prisma.pedido.update.mock.calls.at(-1)?.[0].data.status).toBe(
+    expect(prisma.pedido.updateMany.mock.calls.at(-1)?.[0].data.status).toBe(
       'falha',
     );
   });
@@ -488,6 +647,203 @@ describe('VendasService — sem tenantId manual (§2)', () => {
     expect(JSON.stringify(prisma.pedido.findFirst.mock.calls)).not.toContain(
       'tenantId',
     );
+  });
+});
+
+describe('VendasService.registrarFalhaTotem — o totem diz que não concluiu', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const falha = () => ({ ...dto(), motivo: 'Tempo esgotado' });
+
+  it('desiste do pagamento (se ele entrar, volta) e relata ao Regem', async () => {
+    const { service, prisma, regem, conferencia } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue(null);
+    await service.registrarFalhaTotem(CTX, falha());
+    expect(conferencia.desistir).toHaveBeenCalledWith(
+      'idem-1',
+      'Tempo esgotado',
+      { mesmoAvisado: true },
+    );
+    expect(prisma.pedido.create.mock.calls[0][0].data.status).toBe('falha');
+    expect(regem.relatarFalha).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['enviado', 'cancelado', 'pendente'])(
+    'não rebaixa o pedido %s (no pendente, a venda está sendo enviada agora)',
+    async (status) => {
+      const { service, prisma } = makeService();
+      prisma.pedido.findFirst.mockResolvedValue({ id: 'p-1', status });
+      await service.registrarFalhaTotem(CTX, falha());
+      expect(prisma.pedido.update).not.toHaveBeenCalled();
+      expect(prisma.pedido.updateMany).not.toHaveBeenCalled();
+      expect(prisma.pedido.create).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('VendasService.conferirVendaTotem — antes de cobrar', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const pedido = (): ConferirVendaDto => ({
+    itens: [{ codigoPdv: 'X1', quantidade: 2 }],
+    totalCentavos: 10300,
+  });
+
+  it('não deu para conferir (Regem sem esta rota) → segue com a venda', async () => {
+    const { service, conferencia, inbound } = makeService();
+    expect(await service.conferirVendaTotem(CTX, pedido())).toEqual({
+      confere: true,
+      motivo: null,
+    });
+    expect(conferencia.alertar).not.toHaveBeenCalled();
+    expect(inbound.atualizarCardapio).not.toHaveBeenCalled();
+  });
+
+  it('confere → segue, e nada é registrado', async () => {
+    const { service, regem, prisma } = makeService();
+    regem.conferirVenda.mockResolvedValue({ situacao: 'confere' });
+    const r = await service.conferirVendaTotem(CTX, pedido());
+    expect(r.confere).toBe(true);
+    expect(todasEscritas(prisma)).toBe('[]');
+  });
+
+  it('o Regem não receberia o pedido agora → não cobra, e diz ao totem para tentar de novo', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, regem, conferencia, inbound, prisma } = makeService();
+      regem.conferirVenda.mockResolvedValue({
+        situacao: 'indisponivel',
+        mensagem: 'O Regem respondeu 503',
+      });
+      const r = await service.conferirVendaTotem(CTX, pedido());
+      expect(r).toEqual({
+        confere: false,
+        motivo: expect.stringContaining('nada foi cobrado'),
+        tentarDeNovo: true,
+      });
+      expect(r.motivo).not.toContain('503'); // o texto técnico fica para a DMS
+      expect(inbound.atualizarCardapio).not.toHaveBeenCalled();
+      expect(todasEscritas(prisma)).toBe('[]');
+
+      // O totem pergunta a cada 3 s: a DMS recebe um aviso, não um por pergunta.
+      await service.conferirVendaTotem(CTX, pedido());
+      await service.conferirVendaTotem(CTX, pedido());
+      expect(conferencia.alertar).toHaveBeenCalledTimes(1);
+      expect(conferencia.alertar.mock.calls[0][0]).toMatchObject({
+        dispositivoId: CTX.deviceId,
+        mensagem: expect.stringContaining('O Regem respondeu 503'),
+      });
+      // Outra empresa não fica calada pelo aviso desta.
+      await service.conferirVendaTotem({ ...CTX, tenantId: 't-2' }, pedido());
+      expect(conferencia.alertar).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(5 * 60_000);
+      await service.conferirVendaTotem(CTX, pedido());
+      expect(conferencia.alertar).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // O caso de 21/12/2026: o cliente pagou R$ 103 por uma venda que o Regem somou em R$ 157.
+  it.each([
+    ['TOTAL_DIFERENTE_DO_COBRADO', 'O preço de um item mudou agora'],
+    ['CODIGO_NAO_ENCONTRADO', 'Um item do pedido saiu do cardápio agora'],
+    ['OUTRO', 'Chame um atendente'],
+  ])(
+    '%s → não cobra, com um texto que o cliente entende',
+    async (codigo, texto) => {
+      const { service, regem, conferencia } = makeService();
+      regem.conferirVenda.mockResolvedValue({
+        situacao: 'nao_confere',
+        codigo,
+        mensagem: 'soma 15700 x cobrado 10300',
+      });
+      const r = await service.conferirVendaTotem(CTX, pedido());
+      expect(r.confere).toBe(false);
+      expect(r.tentarDeNovo).toBeUndefined(); // esperar não muda: o pedido é que tem de mudar
+      expect(r.motivo).toContain(texto);
+      expect(r.motivo).toContain('nada foi cobrado');
+      expect(r.motivo).not.toContain('15700'); // o texto técnico fica para a DMS
+      expect(conferencia.alertar.mock.calls[0][0]).toMatchObject({
+        dispositivoId: CTX.deviceId,
+        nivel: 'aviso',
+        mensagem: expect.stringContaining('soma 15700 x cobrado 10300'),
+      });
+    },
+  );
+
+  describe('o preço mudou no Regem → o totem recebe o cardápio novo já', () => {
+    const naoConfere = {
+      situacao: 'nao_confere',
+      codigo: 'TOTAL_DIFERENTE_DO_COBRADO',
+      mensagem: 'x',
+    };
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('a resposta só sai com o cardápio já buscado', async () => {
+      const { service, regem, inbound } = makeService();
+      regem.conferirVenda.mockResolvedValue(naoConfere);
+      let terminar!: () => void;
+      inbound.atualizarCardapio.mockReturnValue(
+        new Promise<void>((ok) => {
+          terminar = ok;
+        }),
+      );
+      let respondeu = false;
+      const resposta = service
+        .conferirVendaTotem(CTX, pedido())
+        .then((r) => ((respondeu = true), r));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(inbound.atualizarCardapio).toHaveBeenCalledWith(CTX.tenantId);
+      expect(respondeu).toBe(false);
+      terminar();
+      expect((await resposta).confere).toBe(false);
+    });
+
+    it('a busca lenta não segura o cliente, e a que falha não vira erro', async () => {
+      const { service, regem, inbound } = makeService();
+      regem.conferirVenda.mockResolvedValue(naoConfere);
+      inbound.atualizarCardapio.mockReturnValue(new Promise(() => undefined));
+      const lenta = service.conferirVendaTotem(CTX, pedido());
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect((await lenta).confere).toBe(false);
+
+      const outra = { ...CTX, tenantId: 't-2' };
+      inbound.atualizarCardapio.mockRejectedValue(new Error('Regem fora'));
+      expect((await service.conferirVendaTotem(outra, pedido())).confere).toBe(
+        false,
+      );
+    });
+
+    it('recusas seguidas fazem uma busca só; depois de 30 s, outra', async () => {
+      const { service, regem, inbound } = makeService();
+      regem.conferirVenda.mockResolvedValue(naoConfere);
+      await Promise.all([
+        service.conferirVendaTotem(CTX, pedido()),
+        service.conferirVendaTotem(CTX, pedido()),
+      ]);
+      await service.conferirVendaTotem(CTX, pedido());
+      expect(inbound.atualizarCardapio).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await service.conferirVendaTotem(CTX, pedido());
+      expect(inbound.atualizarCardapio).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('o corpo é validado: sem itens ou com total zero não passa', async () => {
+    const erros = async (o: Partial<ConferirVendaDto>) =>
+      (
+        await validate(plainToInstance(ConferirVendaDto, { ...pedido(), ...o }))
+      ).map((e) => e.property);
+    expect(await erros({})).toEqual([]);
+    expect(await erros({ itens: [] })).toEqual(['itens']);
+    expect(await erros({ totalCentavos: 0 })).toEqual(['totalCentavos']);
+    expect(await erros({ totalCentavos: 10.5 })).toEqual(['totalCentavos']);
   });
 });
 

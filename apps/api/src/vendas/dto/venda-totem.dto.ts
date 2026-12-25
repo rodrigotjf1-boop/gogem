@@ -161,3 +161,35 @@ export class VendaFalhaTotemDto extends VendaTotemDto {
   @MaxLength(500)
   motivo!: string;
 }
+
+/**
+ * O pedido que o totem está para cobrar. Conferido no Regem ANTES do pagamento, para o cliente não
+ * pagar por uma venda que seria recusada (item que saiu do cardápio, preço que mudou agora).
+ */
+export class ConferirVendaDto {
+  @ApiProperty({
+    description: 'Itens da venda (≥ 1), casados por codigoPdv.',
+    type: [VendaTotemItemDto],
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => VendaTotemItemDto)
+  itens!: VendaTotemItemDto[];
+
+  @ApiProperty({
+    description: 'O que vai ser cobrado, em centavos inteiros.',
+    example: 2990,
+  })
+  @IsInt()
+  @Min(1)
+  totalCentavos!: number;
+
+  @ApiPropertyOptional({
+    description: 'Percentual de taxa de serviço (inteiro), ex.: 10 = 10%.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  taxaServicoPct?: number;
+}

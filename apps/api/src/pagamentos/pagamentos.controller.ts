@@ -78,14 +78,23 @@ export class PagamentosController {
 
   @Post('pix')
   @UseGuards(DeviceTokenGuard)
-  criar(@Body() dto: CriarPixDto) {
-    return this.service.criarPix(dto);
+  criar(@DeviceCtx() ctx: DeviceUser | undefined, @Body() dto: CriarPixDto) {
+    return this.service.criarPix(dto, ctx?.deviceId);
   }
 
   @Get('pix/:id')
   @UseGuards(DeviceTokenGuard)
   status(@Param('id') id: string) {
     return this.service.statusPix(id);
+  }
+
+  // O totem desistiu do PIX: o QR deixa de valer. Pago no último segundo → `approved`, e o totem
+  // conclui a venda. (O APK antigo não chama: a rotina da conferência cancela por ele.)
+  @Post('pix/:id/cancelar')
+  @HttpCode(200)
+  @UseGuards(DeviceTokenGuard)
+  cancelarPix(@Param('id') id: string) {
+    return this.service.cancelarPix(id);
   }
 
   // Webhook do PSP — público (o PSP não manda X-Device-Token). Confere a

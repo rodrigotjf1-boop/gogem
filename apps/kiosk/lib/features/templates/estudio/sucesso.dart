@@ -10,7 +10,8 @@ const _t = estudioTokens;
 /// Confirmação do Estúdio (docs/03 §6.8 + 00 §4.8): check no acento com anel, cartão
 /// branco com a senha em Sora 800 170 contando até o número, recibo saindo da impressora
 /// (quando imprimiu) e confete. Os AVISOS DE SEGURANÇA são os da GoGen, com os mesmos
-/// textos e chaves (ERR-022): pague no caixa (`dinheiro`), comprovante não impresso
+/// textos e chaves (ERR-022): senha que o painel não chama (`provisoria`), pague no caixa
+/// (`dinheiro`), comprovante não impresso
 /// (`impresso: false`) e cupom fiscal não impresso (`fiscal: false`). VIEW PURA: o timer
 /// de volta ao início e a navegação ficam na `ConfirmacaoScreen`.
 class EstudioSucesso extends StatelessWidget {
@@ -55,6 +56,14 @@ class EstudioSucesso extends StatelessWidget {
                 TituloTela(dinheiro ? 'Pedido enviado!' : 'Pedido confirmado!', centro: true, tamanho: 88),
                 SizedBox(height: 28 * k),
                 _Senha(p: p),
+                if (p.provisoria) ...[
+                  SizedBox(height: 20 * k),
+                  const _AvisoFalha(
+                    chave: 'aviso-senha-provisoria',
+                    icone: Icons.confirmation_number_outlined,
+                    texto: textoSenhaProvisoria,
+                  ),
+                ],
                 if (dinheiro) ...[
                   SizedBox(height: 20 * k),
                   const _AvisoCaixa(),
@@ -138,7 +147,7 @@ class _Senha extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(48 * k, 28 * k, 48 * k, 32 * k),
       decoration: BoxDecoration(color: _t.surface, borderRadius: BorderRadius.circular(_t.raio * k)),
       child: Column(children: [
-        Text('Sua senha', style: _t.texto(28 * k, peso: FontWeight.w400, cor: _t.muted)),
+        Text(p.rotuloDaSenha, style: _t.texto(28 * k, peso: FontWeight.w400, cor: _t.muted)),
         SizedBox(height: 6 * k),
         FittedBox(
           fit: BoxFit.scaleDown,
@@ -149,7 +158,7 @@ class _Senha extends StatelessWidget {
           ),
         ),
         SizedBox(height: 10 * k),
-        Text('Vamos chamar sua senha no painel',
+        Text(p.fraseDaSenha,
             textAlign: TextAlign.center,
             style: _t.texto(32 * k, peso: FontWeight.w400, altura: 1.4)),
       ]),
@@ -157,7 +166,7 @@ class _Senha extends StatelessWidget {
   }
 }
 
-/// Pedido em dinheiro: pagar no caixa para retirar (textos da GoGen).
+/// Pedido em dinheiro: sem pagar no caixa, a cozinha não recebe (textos da GoGen).
 class _AvisoCaixa extends StatelessWidget {
   const _AvisoCaixa();
 
@@ -176,7 +185,7 @@ class _AvisoCaixa extends StatelessWidget {
       child: Column(children: [
         Icon(Icons.point_of_sale_rounded, size: 52 * k, color: _t.accent),
         SizedBox(height: 10 * k),
-        Text('PAGUE NO CAIXA PARA RETIRAR',
+        Text(textoPagueNoCaixa,
             textAlign: TextAlign.center,
             style: _t.texto(32 * k, peso: FontWeight.w800, espaco: 32 * .04 * k)),
         SizedBox(height: 6 * k),
@@ -188,7 +197,7 @@ class _AvisoCaixa extends StatelessWidget {
   }
 }
 
-/// Comprovante ou cupom fiscal que não saiu no papel (textos da GoGen).
+/// Comprovante ou cupom fiscal que não saiu no papel, ou senha provisória (textos da GoGen).
 class _AvisoFalha extends StatelessWidget {
   const _AvisoFalha({required this.chave, required this.icone, required this.texto});
   final String chave;

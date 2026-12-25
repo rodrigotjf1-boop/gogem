@@ -59,6 +59,7 @@ model Tenant {
   pixCharges          PixCharge[]
   pointPayments       PointPayment[]
   pointJournal        PointJournal[]
+  conferencias        PagamentoConferencia[]
   catalogoConflitos   CatalogoConflito[]
   auditorias          Auditoria[]
 
@@ -74,7 +75,7 @@ model PixCharge {
   tenantId    String
   orderId     String // UUID do pedido = idempotência
   amountCents Int
-  status      String    @default("pending") // pending|approved|expired|cancelled|error
+  status      String    @default("pending") // pending|approved|expired|cancelled|error|refunded
   psp         String
   pspRef      String?
   copiaECola  String?
@@ -105,7 +106,9 @@ model PointPayment {
   amountCents Int
   tipo        String   @default("credit") // credit|debito|credito|voucher (real após aprovar)
   bandeira    String? // payment_method_id do MP (visa|master|elo|alelo|sodexo|vr|…)
-  status      String   @default("pending") // pending|approved|cancelled|error
+  // pending|approved|cancelled|error|refunded. `cancelled` só com o Mercado Pago confirmando: a
+  // cobrança que a maquininha já pegou continua `pending` até se saber o fim dela.
+  status      String   @default("pending")
   paymentId   String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -143,6 +146,44 @@ model PointJournal {
   @@index([pointPaymentId])
   @@index([orderId])
   @@map("point_journal")
+}
+
+// O dinheiro do totem conferido ATÉ O FIM (24/12/2026). Uma linha por cobrança (cartão ou PIX),
+// aberta quando ela nasce e encerrada só quando se sabe o destino do dinheiro. É o que faz o
+// cliente que pagou DEPOIS de o totem desistir receber o valor de volta sozinho, e o que diz se um
+// estorno pedido voltou mesmo. Regras em `pagamentos/conferencia-registro.service.ts`.
+model PagamentoConferencia {
+  id                String    @id @default(uuid())
+  tenantId          String
+  orderId           String // UUID do pedido = PixCharge/PointPayment.orderId
+  meio              String // point|pix
+  dispositivoId     String?
+  amountCents       Int
+  // O totem recebeu "aprovado" (daqui em diante quem conclui é ele: a venda tem de chegar).
+  avisadoEm         DateTime?
+  // O totem (ou a rotina por ele) desistiu: pagamento que aparecer depois é devolvido.
+  desistiuEm        DateTime?
+  desistiuMotivo    String?
+  aprovadoEm        DateTime?
+  alertadoEm        DateTime?
+  // pedir (a rotina repete) | pedido (aceito, falta confirmar) | feito | negado
+  estornoStatus     String?
+  estornoId         String?
+  estornoPedidoEm   DateTime?
+  estornoTentativas Int       @default(0)
+  tentativas        Int       @default(0)
+  proximaEm         DateTime
+  // null = aberta. vendido | sem_cobranca | estornado | com_a_loja | manual
+  desfecho          String?
+  encerradoEm       DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @default(now()) @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, orderId])
+  @@index([desfecho, proximaEm])
+  @@map("pagamento_conferencias")
 }
 
 // F3 do espelho — fila de conflitos: quando a loja é a fonte da verdade de um

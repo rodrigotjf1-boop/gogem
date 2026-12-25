@@ -11,11 +11,17 @@ import '../../core/util/moeda.dart';
 import '../../data/api/gogem_api.dart';
 import '../../data/catalog/aparencia.dart';
 import '../../data/catalog/catalog_sync.dart'
-    show gogemApiProvider, aparenciaProvider, fiscalProvider;
+    show
+        aparenciaProvider,
+        catalogSyncProvider,
+        fiscalProvider,
+        gogemApiProvider,
+        menuProvider;
 import '../gogen/gogen_pagamento.dart';
 import '../templates/kiosk_template.dart';
 import '../templates/providers.dart';
 import '../../core/kiosk/inatividade_guard.dart';
+import '../../core/pareamento/device_token.dart';
 import '../../domain/fiscal/bloqueio_fiscal.dart';
 import '../../domain/fiscal/resultado_fiscal.dart';
 import '../../domain/order/cart.dart';
@@ -28,6 +34,14 @@ import '../../domain/payment/payment_provider.dart';
 import '../../printing/fila_impressao.dart';
 import '../../printing/printer_providers.dart';
 import '../../printing/recibo.dart';
+
+/// O pedido não passa no sistema da loja, e refazê-lo no totem daria no mesmo.
+const _soNoBalcao =
+    'Este pedido não pode ser concluído no totem agora. Peça no balcão — nada foi cobrado.';
+
+const _lojaSemResposta =
+    'O sistema da loja está sem resposta agora. Espere um minuto e tente de novo, '
+    'ou peça no balcão — nada foi cobrado.';
 
 /// Pagamento (F7: consome o `PaymentProvider` — fake na bancada; integradoras
 /// reais entram sem tocar nesta tela).
@@ -48,6 +62,10 @@ class PagamentoScreen extends ConsumerStatefulWidget {
 
 class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
   bool _processando = false;
+
+  /// Do toque até a tela de espera há leituras (impressora, cardápio). Sem isto, um segundo
+  /// toque nesse intervalo abria OUTRA cobrança do mesmo pedido.
+  bool _ocupado = false;
   bool _bloqueado = false;
   String _motivo = '';
   String? _erroPagamento;
@@ -60,6 +78,10 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
   /// ANTES de cobrar, sem ir para a cozinha; vira venda no `liberar` e é encerrado com
   /// motivo no `cancelar`. Nulo = modo nuvem (fluxo de sempre: paga e então lança).
   String? _pedidoRetidoId;
+
+  /// A senha que o servidor da loja deu ao pedido retido: é a que o cliente ouve no balcão, e
+  /// vale para todas as tentativas de pagar o mesmo pedido.
+  String? _senhaDaLoja;
   PixChallenge? _pixDesafio;
   bool _pointAtivo = false;
   Timer? _pixTimer;
@@ -78,6 +100,21 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
   /// primeira falha no último segundo.
   static const _tentativas = [Duration(seconds: 30), Duration(seconds: 13)];
   static const _pausaEntreTentativas = Duration(seconds: 2);
+
+  /// As pausas entre as conferências com a loja fora do ar. Contadas, e não por relógio, para a
+  /// espera ter fim mesmo que cada resposta demore; [_tetoDaConferencia] corta as demoradas.
+  static const _pausasDaConferencia = [
+    Duration(seconds: 3),
+    Duration(seconds: 4),
+    Duration(seconds: 5),
+    Duration(seconds: 6),
+  ];
+  static const _tetoDaConferencia = Duration(seconds: 25);
+
+  /// Lido uma vez: a marca tem de sair mesmo que a tela já tenha sido descartada (depois disso o
+  /// `ref` não responde, e o totem ficaria minutos sem voltar ao descanso).
+  late final StateController<DateTime?> _vendaEmAndamento =
+      ref.read(vendaEmAndamentoDesdeProvider.notifier);
 
   @override
   void initState() {
@@ -119,8 +156,20 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
   }
 
   Future<void> _pagar(FormaPagamento forma) async {
-    final cart = ref.read(cartProvider);
-    if (cart.vazio || _processando) return;
+    if (_ocupado || _processando) return;
+    _ocupado = true;
+    try {
+      await _cobrar(forma);
+    } finally {
+      _ocupado = false;
+    }
+  }
+
+  Future<void> _cobrar(FormaPagamento forma) async {
+    if (ref.read(cartProvider).vazio) {
+      _voltar(); // os itens saíram do cardápio: só resta escolher de novo
+      return;
+    }
     // A nota fiscal está falhando em SÉRIE (o Regem avisou que a próxima falha igual):
     // cartão e PIX ficam travados por alguns minutos — cobrar e estornar cliente após
     // cliente é pior do que mandar ao caixa. O dinheiro segue: a nota dele sai no caixa.
@@ -133,8 +182,8 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     }
     // reconfere na hora de cobrar (o papel pode ter acabado AGORA)
     final h = await ref.read(printerHealthProvider.notifier).checarAgora();
+    if (!mounted) return;
     if (!h.prontaParaVenda) {
-      if (!mounted) return;
       setState(() {
         _bloqueado = true;
         _motivo = h.motivo;
@@ -142,6 +191,17 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       return;
     }
 
+    // O carrinho guarda o preço e o código de quando cada item entrou. (Com o pedido já retido
+    // na loja, vale o que foi registrado lá.)
+    if (_pedidoRetidoId == null) {
+      final mudou = _acertarCarrinho();
+      if (mudou != null) {
+        setState(() => _erroPagamento = mudou);
+        return;
+      }
+    }
+
+    final cart = ref.read(cartProvider);
     final checkout = ref.read(checkoutProvider);
     final pedido = PedidoLocal(
       itens: cart.itens,
@@ -159,14 +219,41 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     });
     // Venda em andamento: o retorno por inatividade espera (o cliente paga no celular ou
     // na maquininha e não toca na tela) — ERR-021.
-    ref.read(vendaEmAndamentoDesdeProvider.notifier).state = DateTime.now();
+    _vendaEmAndamento.state = DateTime.now();
+
+    // Nuvem: o sistema da loja aceitaria este pedido? Cobrar e só então ouvir "não" é o
+    // cliente sair sem o lanche, esperando o estorno. (Na loja com servidor, quem responde é
+    // o pedido retido, logo abaixo.)
+    if (!_modoServidor) {
+      final impedimento = await _conferirAntesDeCobrar(pedido);
+      if (!mounted) return _encerrarVenda();
+      if (impedimento != null) return _naoCobrar(impedimento);
+      setState(() => _confirmando = null);
+      // A espera da conferência não gasta o prazo da cobrança.
+      _vendaEmAndamento.state = DateTime.now();
+    }
 
     // WRITE-AHEAD (F10): grava o pedido ANTES de cobrar. Se o totem cair entre a
     // aprovação e o salvamento, o pedido não se perde — o boot reconcilia por
     // uuid (resolvePendings). A senha é atribuída aqui.
-    final repo = await ref.read(orderRepositoryProvider.future);
-    _pedidoAtual = pedido;
-    _senhaAtual = await repo.salvarPreCobranca(pedido);
+    try {
+      final repo = await ref.read(orderRepositoryProvider.future);
+      _pedidoAtual = pedido;
+      _senhaAtual = await repo.salvarPreCobranca(pedido);
+    } catch (e) {
+      // Sem gravar, não cobra: é a gravação que garante o pedido de quem pagou. E a tela não
+      // pode ficar presa em "processando".
+      _pedidoAtual = null;
+      if (!mounted) return _encerrarVenda();
+      unawaited(ref.read(gogemApiProvider).reportarErro(
+          mensagem: 'O totem não conseguiu gravar o pedido — não cobrou',
+          detalhe: '$e'));
+      return _naoCobrar(
+          'Não foi possível começar o pagamento neste totem. Chame um atendente — '
+          'nada foi cobrado.');
+    }
+    // Nova tentativa de um pedido já retido: o número é o que a loja deu na primeira.
+    if (_pedidoRetidoId != null) _senhaAtual = _senhaDaLoja ?? _senhaAtual;
 
     // K4 — modo servidor: o pedido entra RETIDO no Regem antes de cobrar, e a senha
     // que vem de lá é a que vai no cupom. Dinheiro fica fora: ele já nasce retido pelo
@@ -177,11 +264,17 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       try {
         final r = await ref
             .read(gogemApiProvider)
-            .abrirPedidoRetido(pedido.toJson(senhaLocal: int.tryParse(_senhaAtual ?? '')));
+            .abrirPedidoRetido(pedido.toJson(senhaLocal: numeroDaSenha(_senhaAtual)));
         _pedidoRetidoId = r['pedidoId']?.toString();
-        final senhaServidor = r['senha'];
-        if (senhaServidor != null) _senhaAtual = '$senhaServidor';
-      } catch (_) {
+        _senhaDaLoja = senhaDaResposta(r);
+        _senhaAtual = _senhaDaLoja ?? _senhaAtual;
+      } catch (e) {
+        // A loja RECUSOU (item sem cadastro, total diferente): tentar de novo dá no mesmo — o
+        // cliente vai ao balcão, e o motivo técnico vai para o relatório.
+        if (e is GogemApiException && recusaDefinitiva(e.status)) {
+          _falhaPagamento(_soNoBalcao, motivo: e.motivo);
+          return;
+        }
         // Servidor fora: não cobra. Cobrar sem conseguir registrar deixaria o cliente
         // pago e a cozinha sem pedido — o pior dos dois mundos.
         _falhaPagamento('Sem conexão com o servidor da loja. Tente de novo.');
@@ -206,7 +299,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     final vaiPraMaquininha = forma == FormaPagamento.credito ||
         forma == FormaPagamento.debito ||
         forma == FormaPagamento.vr;
-    if (vaiPraMaquininha && cartaoViaPoint) {
+    if (vaiPraMaquininha && ref.read(cartaoViaPointProvider)) {
       await _pagarPoint(pedido, cart.totalCentavos);
       return;
     }
@@ -233,15 +326,138 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     await _finalizar(pedido);
   }
 
+  /// Põe o carrinho em dia com o cardápio de AGORA. Devolve o que dizer ao cliente quando algo
+  /// mudou — ele confere antes de pagar —, ou nulo quando está igual.
+  String? _acertarCarrinho() {
+    final menu = ref.read(menuProvider).valueOrNull;
+    if (menu == null) return null;
+    final m = ref.read(cartProvider.notifier).atualizarPelo(menu);
+    if (!m.mudou) return null;
+    final cart = ref.read(cartProvider);
+    if (cart.vazio) {
+      return 'O que você escolheu não está mais disponível no cardápio. Volte e escolha de '
+          'novo — nada foi cobrado.';
+    }
+    final total = formatCentavos(cart.totalCentavos);
+    if (m.sairam.isEmpty) {
+      return 'O preço de um item mudou agora, e o total ficou $total. Confira e toque de novo '
+          'na forma de pagamento — nada foi cobrado.';
+    }
+    final nomes = m.sairam.map((n) => '“$n”').join(', ');
+    return m.sairam.length == 1
+        ? '$nomes não está mais disponível e saiu do seu pedido. O total ficou $total. Confira '
+            'e toque de novo na forma de pagamento — nada foi cobrado.'
+        : '$nomes não estão mais disponíveis e saíram do seu pedido. O total ficou $total. '
+            'Confira e toque de novo na forma de pagamento — nada foi cobrado.';
+  }
+
+  /// Pergunta ao sistema da loja se este pedido vira venda. Devolve o que dizer ao cliente
+  /// quando NÃO se pode cobrar; nulo = pode.
+  ///
+  /// Só para com certeza. Sem resposta, ou com uma que não se entende (servidor antigo), a
+  /// venda segue como sempre: a conferência não pode virar mais um motivo de o totem parar.
+  Future<String?> _conferirAntesDeCobrar(PedidoLocal pedido) async {
+    setState(() => _confirmando = 'CONFERINDO O PEDIDO…');
+    final itens = pedido.toJson()['itens'] as List<dynamic>;
+    final relogio = Stopwatch()..start();
+    for (var i = 0;; i++) {
+      final ConferenciaDaVenda r;
+      try {
+        r = await ref.read(gogemApiProvider).conferirVenda(
+            itens: itens, totalCentavos: pedido.totalCentavos);
+      } on GogemApiException catch (e) {
+        if (e.status != 400 || !mounted) return null;
+        // O pedido nem é lido como está (produto sem código da loja): a venda, que leva os
+        // mesmos itens, seria recusada igual — só que paga.
+        unawaited(ref.read(gogemApiProvider).reportarErro(
+            mensagem: 'Pedido barrado antes de cobrar: a loja não aceitaria os itens',
+            detalhe: e.motivo));
+        return _soNoBalcao;
+      } catch (_) {
+        return null;
+      }
+      if (r.confere || !mounted) return null;
+      if (!r.tentarDeNovo) return _recusadoAntesDeCobrar();
+      // A loja está fora do ar agora. O dinheiro não espera por ela: nada se cobra aqui, e a
+      // fila entrega o pedido quando ela voltar.
+      if (pedido.forma == FormaPagamento.dinheiro) return null;
+      if (i >= _pausasDaConferencia.length ||
+          relogio.elapsed >= _tetoDaConferencia) {
+        return r.motivo ?? _lojaSemResposta;
+      }
+      setState(() => _confirmando = 'AGUARDANDO O SISTEMA DA LOJA…');
+      await Future<void>.delayed(_pausasDaConferencia[i]);
+      if (!mounted) return null;
+    }
+  }
+
+  /// A loja recusaria o pedido. Quase sempre é o cardápio que mudou agora: busca o novo e mostra
+  /// o que mudou. Se nada mudou aqui, refazer o pedido daria no mesmo — é com o balcão.
+  Future<String> _recusadoAntesDeCobrar() async {
+    try {
+      await ref
+          .read(catalogSyncProvider.notifier)
+          .sincronizar()
+          .timeout(const Duration(seconds: 10));
+      if (mounted) {
+        await ref.read(menuProvider.future).timeout(const Duration(seconds: 2));
+      }
+    } catch (_) {/* fica com o cardápio que tem */}
+    return (mounted ? _acertarCarrinho() : null) ?? _soNoBalcao;
+  }
+
+  /// Parou ANTES de cobrar: não há pedido nem cobrança a desfazer, só o aviso na tela.
+  void _naoCobrar(String msg) {
+    _encerrarVenda();
+    if (!mounted) return;
+    setState(() {
+      _processando = false;
+      _confirmando = null;
+      _erroPagamento = msg;
+    });
+  }
+
+  /// Volta um passo — ou ao cardápio, quando os itens saíram dele e o carrinho ficou vazio.
+  void _voltar() => context
+      .go(ref.read(cartProvider).vazio ? '/catalogo' : '/identificacao');
+
+  bool _desistindo(PaymentEvent e) =>
+      e is PaymentStage && e.stage == PaymentStage.cancelando;
+
+  /// Tira o QR (ou o "pague na maquininha") da tela JÁ: a resposta do cancelamento leva alguns
+  /// segundos, e quem ainda visse o QR pagaria um pedido que está sendo largado.
+  void _mostrarCancelamento() {
+    _pixTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _pixDesafio = null;
+      _pointAtivo = false;
+      _confirmando = 'CANCELANDO O PAGAMENTO…';
+    });
+  }
+
+  void _cancelarPix() {
+    ref.read(pixProviderProvider).cancelar();
+    _mostrarCancelamento();
+  }
+
+  void _cancelarPoint() {
+    ref.read(pointProviderProvider).cancelar();
+    _mostrarCancelamento();
+  }
+
   /// PIX (F8): cria a cobrança, mostra o QR (PixChallenge) e faz polling até
   /// aprovar/expirar/cancelar. Só finaliza se aprovado.
   Future<void> _pagarPix(
       PedidoLocal pedido, int totalCentavos, String? cpf) async {
     final pix = ref.read(pixProviderProvider);
     final sub = pix.events.listen((e) {
-      if (e is PixChallenge && mounted) {
+      if (!mounted) return;
+      if (e is PixChallenge) {
         setState(() => _pixDesafio = e);
         _iniciarContagemPix();
+      } else if (_desistindo(e)) {
+        _mostrarCancelamento();
       }
     });
     PaymentResult res;
@@ -252,12 +468,14 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
         method: PaymentMethod.pix,
         cpfCnpj: cpf,
       ));
-    } on PaymentException {
-      await sub.cancel();
-      _falhaPagamento('Não foi possível gerar o PIX. Tente de novo.');
+    } on PaymentException catch (e) {
+      unawaited(sub.cancel());
+      _falhaPagamento(e is PaymentRefusedException
+          ? e.message
+          : 'Não foi possível gerar o PIX. Tente de novo.');
       return;
     }
-    await sub.cancel();
+    unawaited(sub.cancel());
     if (res.status != PaymentStatus.approved) {
       _falhaPagamento(res.message ?? 'PIX não concluído.');
       return;
@@ -270,7 +488,12 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
   Future<void> _pagarPoint(PedidoLocal pedido, int totalCentavos) async {
     final point = ref.read(pointProviderProvider);
     final sub = point.events.listen((e) {
-      if (e is PointChallenge && mounted) setState(() => _pointAtivo = true);
+      if (!mounted) return;
+      if (e is PointChallenge) {
+        setState(() => _pointAtivo = true);
+      } else if (_desistindo(e)) {
+        _mostrarCancelamento();
+      }
     });
     PaymentResult res;
     try {
@@ -279,12 +502,14 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
         amountCents: totalCentavos,
         method: metodoDePagamento(pedido.forma),
       ));
-    } on PaymentException {
-      await sub.cancel();
-      _falhaPagamento('Não foi possível acionar a maquininha. Tente de novo.');
+    } on PaymentException catch (e) {
+      unawaited(sub.cancel());
+      _falhaPagamento(e is PaymentRefusedException
+          ? e.message
+          : 'Não foi possível acionar a maquininha. Tente de novo.');
       return;
     }
-    await sub.cancel();
+    unawaited(sub.cancel());
     if (res.status != PaymentStatus.approved) {
       _falhaPagamento(res.message ?? 'Pagamento não concluído.');
       return;
@@ -292,8 +517,11 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     await _finalizar(pedido);
   }
 
-  void _falhaPagamento(String msg) {
+  /// O pagamento não aconteceu. [msg] é o que o cliente lê; [motivo], quando é outro, o que vai
+  /// para o relatório.
+  void _falhaPagamento(String msg, {String? motivo}) {
     _pixTimer?.cancel();
+    _encerrarVenda();
     if (!mounted) return; // descartado: o boot reconcilia o órfão (não-approved)
     // Write-ahead (F10): o pedido foi gravado antes de cobrar; não pagou →
     // descarta (best-effort). Se esta marcação não rodar, o boot reconcilia o
@@ -305,15 +533,15 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     if (p != null && _pedidoRetidoId == null) {
       // Reporta ao Regem (via backend) o pedido que NÃO passou + o motivo —
       // best-effort (o backend lista o cupom "não passou"). Depois descarta local.
-      final corpo = p.toJson(senhaLocal: int.tryParse(_senhaAtual ?? ''));
-      unawaited(
-          ref.read(gogemApiProvider).reportarFalha(corpo, motivo: msg));
+      final corpo = p.toJson(senhaLocal: numeroDaSenha(_senhaAtual));
+      unawaited(ref
+          .read(gogemApiProvider)
+          .reportarFalha(corpo, motivo: motivo ?? msg));
       unawaited(ref
           .read(orderRepositoryProvider.future)
           .then((r) => r.marcarCancelado(p.uuid)));
       _pedidoAtual = null;
     }
-    _encerrarVenda();
     setState(() {
       _processando = false;
       _pixDesafio = null;
@@ -325,8 +553,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
 
   /// A venda saiu de cena (concluída, recusada ou desistida): o retorno por inatividade
   /// volta a valer.
-  void _encerrarVenda() =>
-      ref.read(vendaEmAndamentoDesdeProvider.notifier).state = null;
+  void _encerrarVenda() => _vendaEmAndamento.state = null;
 
   /// K4 — o cliente desistiu depois de uma recusa. Encerra o pedido retido no servidor
   /// COM MOTIVO (fica registrado no Regem e no admin do GoGeM), descarta o local e sai.
@@ -334,6 +561,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     final retidoId = _pedidoRetidoId;
     final p = _pedidoAtual;
     _pedidoRetidoId = null;
+    _senhaDaLoja = null;
     _pedidoAtual = null;
     if (retidoId != null) {
       unawaited(ref
@@ -370,6 +598,9 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     // pendurado e a venda lançada duas vezes).
     final retidoId = _pedidoRetidoId;
     _pedidoRetidoId = null;
+    var senhaDaLoja = _senhaDaLoja;
+    _senhaDaLoja = null;
+    final demonstracao = ref.read(deviceTokenProvider).demonstracao;
     // Se a liberação não concluir agora, a fila reenvia POR ELA (mesma senha, mesma nota).
     if (retidoId != null) await repo.marcarRetido(pedido.uuid, retidoId);
     final senhaLocal = _senhaAtual ?? '000';
@@ -395,7 +626,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       });
     }
 
-    final corpo = pedido.toJson(senhaLocal: int.tryParse(senhaLocal));
+    final corpo = pedido.toJson(senhaLocal: numeroDaSenha(senhaLocal));
     final envio = await _confirmarVenda(api, corpo, retidoId);
     NotaEmitida? nota;
     switch (envio) {
@@ -409,8 +640,8 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       case _SemResposta():
         unawaited(ref.read(vendaSyncProvider.notifier).drenar());
       case _Respondida(:final resposta):
-        final regemSenha = resposta['senha'];
-        if (regemSenha != null) senha = '$regemSenha';
+        senhaDaLoja = senhaDaResposta(resposta) ?? senhaDaLoja;
+        senha = senhaDaLoja ?? senha;
         final fiscal = ResultadoFiscal.de(resposta['nfce']);
         if (fiscal is NotaNaoEmitida) {
           ref.read(bloqueioFiscalProvider.notifier).registrarNaoEmitida(
@@ -463,7 +694,10 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       fiscalOk = false;
     }
 
-    final cupom = montarCupom(pedido, senha);
+    // Sem a senha da loja, o número é o do totem e o balcão vai chamar outro: o papel e a tela
+    // dizem isso. (O aparelho da revisão da Play não tem loja nenhuma por trás.)
+    final provisoria = senhaDaLoja == null && !demonstracao;
+    final cupom = montarCupom(pedido, senha, provisoria: provisoria);
     final impresso = await _imprimir(cupom) == null;
     if (!impresso) await _enfileirar([(pedido.uuid, cupom)], senha);
 
@@ -471,9 +705,15 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     ref.read(checkoutProvider.notifier).limpar();
     _encerrarVenda();
     if (mounted) {
-      final dinheiro = pedido.forma == FormaPagamento.dinheiro ? 1 : 0;
-      context.go('/confirmacao?senha=$senha&impresso=${impresso ? 1 : 0}'
-          '&dinheiro=$dinheiro&fiscal=${fiscalOk ? 1 : 0}');
+      String sim(bool v) => v ? '1' : '0';
+      final q = Uri(queryParameters: {
+        'senha': senha,
+        'impresso': sim(impresso),
+        'dinheiro': sim(pedido.forma == FormaPagamento.dinheiro),
+        'fiscal': sim(fiscalOk),
+        'provisoria': sim(provisoria),
+      }).query;
+      context.go('/confirmacao?$q');
     }
   }
 
@@ -523,10 +763,15 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       corpo: corpo,
       motivo: motivo,
       etapa: etapa,
-      senha: int.tryParse(senha),
+      senha: numeroDaSenha(senha),
       repete: repete,
       estornoFeito: estornoFeito,
     );
+    // Quem pagou não sai de mão vazia: a tela some em segundos, o papel fica.
+    if (situacao != SituacaoEstorno.semCobranca) {
+      await _imprimir(
+          montarAvisoNaoConcluida(pedido, textoDoEstorno(situacao)));
+    }
     ref.read(cartProvider.notifier).limpar();
     ref.read(checkoutProvider.notifier).limpar();
     _encerrarVenda();
@@ -677,7 +922,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
                 minimumSize: const Size(220, 64),
                 side: const BorderSide(color: GogemColors.line),
                 foregroundColor: GogemColors.ink),
-            onPressed: () => ref.read(pointProviderProvider).cancelar(),
+            onPressed: _cancelarPoint,
             child: const Text('CANCELAR PAGAMENTO'),
           ),
         ]),
@@ -719,7 +964,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
               minimumSize: const Size(220, 64),
               side: const BorderSide(color: GogemColors.line),
               foregroundColor: GogemColors.ink),
-          onPressed: () => ref.read(pixProviderProvider).cancelar(),
+          onPressed: _cancelarPix,
           child: const Text('CANCELAR PAGAMENTO'),
         ),
       ]),
@@ -730,6 +975,9 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final cart = ref.watch(cartProvider);
+    // Mantém o cardápio vivo nesta tela: sem ninguém ouvindo, a mudança que acabou de chegar só
+    // seria lida depois, e o carrinho passaria com o preço velho.
+    ref.listen(menuProvider, (_, __) {});
 
     // Template GoGen: mesmo comportamento (só PIX e Cartão; no cartão o cliente
     // escolhe crédito/débito/vale na maquininha Mercado Pago Point), visual flame.
@@ -745,14 +993,14 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
         pixCopiaECola: _pixDesafio?.copiaECola,
         pixContador: _mmss(_pixSegundos),
         mensagemProcessando: _confirmando,
-        onVoltar: () => context.go('/identificacao'),
+        onVoltar: _voltar,
         onVoltarCarrinho: () => context.go('/carrinho'),
         onTentarNovamente: _portao,
         onPagarPix: () => _pagar(FormaPagamento.pix),
         onPagarCartao: () => _pagar(FormaPagamento.credito),
         onPagarDinheiro: () => _pagar(FormaPagamento.dinheiro),
-        onCancelarPix: () => ref.read(pixProviderProvider).cancelar(),
-        onCancelarPoint: () => ref.read(pointProviderProvider).cancelar(),
+        onCancelarPix: _cancelarPix,
+        onCancelarPoint: _cancelarPoint,
       );
     }
     final tpl = templateDe(ap);
@@ -767,14 +1015,14 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
         pixCopiaECola: _pixDesafio?.copiaECola,
         pixContador: _mmss(_pixSegundos),
         mensagemProcessando: _confirmando,
-        onVoltar: () => context.go('/identificacao'),
+        onVoltar: _voltar,
         onVoltarCarrinho: () => context.go('/carrinho'),
         onTentarNovamente: _portao,
         onPagarPix: () => _pagar(FormaPagamento.pix),
         onPagarCartao: () => _pagar(FormaPagamento.credito),
         onPagarDinheiro: () => _pagar(FormaPagamento.dinheiro),
-        onCancelarPix: () => ref.read(pixProviderProvider).cancelar(),
-        onCancelarPoint: () => ref.read(pointProviderProvider).cancelar(),
+        onCancelarPix: _cancelarPix,
+        onCancelarPoint: _cancelarPoint,
         cliente: ref.watch(checkoutProvider).cliente,
         mov: ref.watch(movimentoProvider),
       ));
@@ -842,7 +1090,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
                   padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
                   child: Row(children: [
                     IconButton(
-                      onPressed: () => context.go('/identificacao'),
+                      onPressed: _voltar,
                       icon: const Icon(Icons.arrow_back,
                           color: GogemColors.ink, size: 32),
                     ),

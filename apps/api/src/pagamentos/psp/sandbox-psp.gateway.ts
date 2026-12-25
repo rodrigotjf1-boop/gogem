@@ -4,6 +4,7 @@ import {
   PixStatus,
   PspGateway,
   RefundResult,
+  type SituacaoDoEstorno,
 } from './psp-gateway';
 
 /** Segundos até o sandbox "aprovar" sozinho (simula o cliente pagando). */
@@ -43,9 +44,19 @@ export class SandboxPspGateway implements PspGateway {
     return 'pending';
   }
 
+  async cancelarPix(pspRef: string): Promise<PixStatus> {
+    // Sem guardar estado: a pendente passa a "cancelada" na resposta; a paga continua paga.
+    const atual = await this.consultar(pspRef);
+    return atual === 'pending' ? 'cancelled' : atual;
+  }
+
   async reembolsar(paymentId: string): Promise<RefundResult> {
     // Bancada: estorno "aprovado" na hora, sem rede/credencial.
     return { refundId: `sbx_refund_${paymentId}`, status: 'approved' };
+  }
+
+  async consultarEstorno(): Promise<SituacaoDoEstorno> {
+    return 'feito';
   }
 
   parseWebhook(): { pspRef: string } | null {

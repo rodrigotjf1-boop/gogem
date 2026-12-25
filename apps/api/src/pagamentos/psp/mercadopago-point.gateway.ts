@@ -1,14 +1,69 @@
+import {
+  ehPassageiro,
+  PspRecusouError,
+  PspSemRespostaError,
+} from './psp-gateway';
+
 const BASE = 'https://api.mercadopago.com';
 
-/** Status normalizado da cobrança no Point (agnóstico do wire do MP). */
-export type PointStatus = 'pending' | 'approved' | 'cancelled' | 'error';
+/**
+ * Prazos das chamadas do TOTEM (Payment Intents). Ele espera 15 s para a maquininha acender e
+ * 12 s por consulta ou cancelamento: a resposta daqui tem de caber nisso. Sem prazo, uma chamada
+ * presa no Mercado Pago deixava o totem sem resposta e a maquininha com a cobrança acesa.
+ */
+const PRAZO_MODO_PDV_MS = 4_000;
+const PRAZO_CRIAR_MS = 9_000;
+const PRAZO_CONSULTA_MS = 5_000;
+const PRAZO_CANCELAR_MS = 5_000;
+
+/**
+ * Status normalizado da cobrança no Point (agnóstico do wire do MP). `refunded` = o Mercado Pago
+ * diz que o dinheiro já voltou (estorno ou contestação): não há venda a fazer com ela.
+ */
+export type PointStatus =
+  'pending' | 'approved' | 'cancelled' | 'error' | 'refunded';
+
+/** Como ficou o pedido de cancelamento da cobrança na maquininha. */
+export type CancelamentoNaPoint = 'cancelada' | 'recusada' | 'sem_resposta';
+
+/** A maquininha está com outra cobrança na tela e não aceita a nova. */
+export class MaquininhaOcupadaError extends Error {
+  constructor() {
+    super(
+      'A maquininha está com outra cobrança aberta. Cancele nela e tente de novo, ou chame um atendente.',
+    );
+    this.name = 'MaquininhaOcupadaError';
+  }
+}
+
+/** O que a consulta da cobrança devolve. A forma real só vem com o pagamento lido. */
+export interface ConsultaPoint {
+  status: PointStatus;
+  paymentId?: string;
+  tipo?: string;
+  bandeira?: string | null;
+}
+
+/** Um pagamento do Mercado Pago (`/v1/payments`), só com o que decide a venda. */
+export interface PagamentoMp {
+  id: string;
+  status: string;
+  tipo: string;
+  bandeira: string | null;
+}
 
 /**
  * Forma REAL do pagamento a partir do `payment_type_id` do MP — o cliente
  * escolhe crédito/débito/voucher na maquininha, então só sabemos depois de
  * aprovado. Serve pra relatório de taxas (crédito ≠ débito ≠ voucher).
  * ⚠️ VR/VA (Alelo/Sodexo/…) costumam vir como `debit_card`; distinguir a
- * bandeira exige o `payment_method_id` (coluna futura) — aqui fica 'debito'.
+ * bandeira exige o `payment_method_id` — aqui fica 'debito'.
+ *
+ * O resultado vai ao Regem como a FORMA da venda, então só saem daqui rótulos que ele conhece:
+ *  - pré-pago → 'credito': é cartão com bandeira, passado na função crédito. O Regem lê 'pre-pago'
+ *    como "Pago online", e a venda sumia do total de cartões do turno;
+ *  - `bank_transfer` (o PIX lido na tela da maquininha) → 'pix'. Cru, o Regem o mostrava como
+ *    "A combinar": uma venda paga parecendo não paga.
  */
 export function normalizarTipoPagamento(paymentTypeId?: string): string {
   switch ((paymentTypeId ?? '').toLowerCase()) {
@@ -17,7 +72,9 @@ export function normalizarTipoPagamento(paymentTypeId?: string): string {
     case 'debit_card':
       return 'debito';
     case 'prepaid_card':
-      return 'pre-pago';
+      return 'credito';
+    case 'bank_transfer':
+      return 'pix';
     case 'voucher':
     case 'voucher_card': // nome na Orders API (payment_method.type)
     case 'ticket':
@@ -98,94 +155,178 @@ export class MercadoPagoPointGateway {
     public readonly deviceId: string,
   ) {}
 
-  /** Garante o device em modo PDV (integrado) — idempotente. */
+  /**
+   * Garante o device em modo PDV (integrado) — idempotente. Sem resposta (rede, prazo, 5xx) segue
+   * adiante: a maquininha quase sempre já está em PDV, e quem decide se dá para cobrar é a criação.
+   */
   async garantirModoPdv(): Promise<void> {
-    const res = await fetch(
-      `${BASE}/point/integration-api/devices/${this.deviceId}`,
-      {
-        method: 'PATCH',
-        headers: this._headers(),
-        body: JSON.stringify({ operating_mode: 'PDV' }),
-      },
-    );
-    if (!res.ok && res.status !== 409) {
+    let res: Response;
+    try {
+      res = await fetch(
+        `${BASE}/point/integration-api/devices/${this.deviceId}`,
+        {
+          method: 'PATCH',
+          headers: this._headers(),
+          body: JSON.stringify({ operating_mode: 'PDV' }),
+          signal: AbortSignal.timeout(PRAZO_MODO_PDV_MS),
+        },
+      );
+    } catch {
+      return;
+    }
+    if (!res.ok && res.status !== 409 && res.status < 500) {
       const txt = await res.text().catch(() => '');
       throw new Error(`Point operating_mode ${res.status}: ${txt}`);
     }
   }
 
+  /**
+   * Manda a cobrança para a maquininha. Os erros dizem o que se sabe:
+   *  - `MaquininhaOcupadaError` / `PspRecusouError`: respondeu que não — nada foi criado;
+   *  - `PspSemRespostaError`: não respondeu — a maquininha PODE ter acendido, e alguém pode pagar.
+   */
   async criarIntent(input: CriarPointInput): Promise<PointIntentCriado> {
     // NÃO forçamos `payment.type`: a maquininha pergunta crédito/débito/voucher
     // na tela dela. Forçar o tipo depende de o adquirente da conta habilitar
     // cada um — débito vinha recusado com "payment.type does not match
     // credit_card". Sem forçar, funciona pra qualquer configuração de conta.
     // (input.tipo segue guardado no PointPayment, só p/ relatório.)
-    const res = await fetch(
-      `${BASE}/point/integration-api/devices/${this.deviceId}/payment-intents`,
-      {
-        method: 'POST',
-        headers: { ...this._headers(), 'X-Idempotency-Key': input.orderId },
-        body: JSON.stringify({
-          amount: input.amountCents, // Point API usa CENTAVOS (int)
-          additional_info: {
-            external_reference: input.orderId,
-            print_on_terminal: true,
-          },
-        }),
-      },
-    );
+    let res: Response;
+    try {
+      res = await fetch(
+        `${BASE}/point/integration-api/devices/${this.deviceId}/payment-intents`,
+        {
+          method: 'POST',
+          headers: { ...this._headers(), 'X-Idempotency-Key': input.orderId },
+          body: JSON.stringify({
+            amount: input.amountCents, // Point API usa CENTAVOS (int)
+            additional_info: {
+              external_reference: input.orderId,
+              print_on_terminal: true,
+            },
+          }),
+          signal: AbortSignal.timeout(PRAZO_CRIAR_MS),
+        },
+      );
+    } catch (e) {
+      throw new PspSemRespostaError(
+        `Mercado Pago não respondeu ao acionar a maquininha: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
-      throw new Error(`Point payment-intent ${res.status}: ${txt}`);
+      // A documentação não dá o código deste caso; o que ele responde é 409 ou um texto que fala
+      // da cobrança na fila ("queued").
+      if (res.status === 409 || /queued/i.test(txt)) {
+        throw new MaquininhaOcupadaError();
+      }
+      const mensagem = `Point payment-intent ${res.status}: ${txt}`;
+      throw ehPassageiro(res.status)
+        ? new PspSemRespostaError(mensagem)
+        : new PspRecusouError(res.status, mensagem);
     }
-    const b = (await res.json()) as { id?: string; state?: string };
-    if (!b.id) throw new Error('Point não devolveu o id da intent.');
+    const b = (await res.json().catch(() => null)) as {
+      id?: string;
+      state?: string;
+    } | null;
+    if (!b?.id) {
+      // Ele aceitou, e a resposta não chegou inteira: a maquininha pode ter acendido.
+      throw new PspSemRespostaError(
+        'O Mercado Pago aceitou a cobrança e não devolveu o número dela.',
+      );
+    }
     return { intentId: String(b.id), state: String(b.state ?? 'OPEN') };
   }
 
-  /** Status atual da intent (normalizado). */
-  async consultar(
-    intentId: string,
-  ): Promise<{ status: PointStatus; paymentId?: string }> {
-    const res = await fetch(
-      `${BASE}/point/integration-api/payment-intents/${intentId}`,
-      { headers: this._headers() },
-    );
-    if (!res.ok) return { status: 'error' };
-    const b = (await res.json()) as {
-      state?: string;
-      payment?: { id?: string; status?: string };
-    };
+  /**
+   * Situação da cobrança. Sem resposta do Mercado Pago → `PspSemRespostaError` (quem chama mantém
+   * como estava e pergunta de novo); antes virava 'error' e a cobrança paga em seguida se perdia.
+   *
+   * Com pagamento vinculado, quem diz se o dinheiro entrou é o PAGAMENTO, não o estado da intent:
+   * `CONFIRMATION_REQUIRED` é um estado FINAL que a documentação manda conferir assim, e uma
+   * `FINISHED` pode ter pagamento recusado.
+   * Doc: https://www.mercadopago.com.br/developers/en/docs/mp-point-legacy/integration-configuration/integrate-with-pdv/payment-processing.md
+   */
+  async consultar(intentId: string): Promise<ConsultaPoint> {
+    const b = (await this.ler(
+      `/point/integration-api/payment-intents/${encodeURIComponent(intentId)}`,
+      'a cobrança na maquininha',
+    )) as { state?: string; payment?: { id?: string; status?: string } };
+    const estado = String(b.state ?? '').toUpperCase();
+    const paymentId = b.payment?.id ? String(b.payment.id) : undefined;
+    const pelaIntent = this._mapState(estado, b.payment?.status);
+    if (!paymentId) return { status: pelaIntent };
+
+    let pagamento: PagamentoMp;
+    try {
+      pagamento = await this.consultarPagamento(paymentId);
+    } catch {
+      // Só o pagamento não respondeu. Finalizada e sem nada contra, vale o que a maquininha diz (o
+      // cliente está esperando); nos outros estados, pergunta-se de novo na próxima volta.
+      return {
+        status: estado === 'FINISHED' ? pelaIntent : 'pending',
+        paymentId,
+      };
+    }
     return {
-      status: this._mapState(b.state ?? '', b.payment?.status),
-      paymentId: b.payment?.id ? String(b.payment.id) : undefined,
+      status: this._mapPagamento(pagamento.status, estado),
+      paymentId,
+      tipo: pagamento.tipo,
+      bandeira: pagamento.bandeira,
     };
+  }
+
+  /** O pagamento (`GET /v1/payments/:id`): se o dinheiro entrou e a forma REAL usada na maquininha. */
+  async consultarPagamento(paymentId: string): Promise<PagamentoMp> {
+    return lerPagamentoMp(
+      await this.ler(
+        `/v1/payments/${encodeURIComponent(paymentId)}`,
+        'o pagamento',
+      ),
+    );
   }
 
   /**
-   * Detalhe do pagamento aprovado (GET /v1/payments/:id) — só pra descobrir a
-   * forma REAL escolhida na maquininha. Chamado UMA vez, na virada pra aprovado.
+   * O pagamento APROVADO deste pedido, achado pela referência (o `orderId` que vai na criação).
+   *
+   * Existe para a cobrança que ficou SEM o id da intent: a criação passou do prazo, o totem disse
+   * "não foi possível acionar a maquininha" e a maquininha acendeu assim mesmo. Sem isto, o cliente
+   * que pagasse ali ficava sem pedido e sem que ninguém soubesse.
    */
-  async consultarPagamento(
-    paymentId: string,
-  ): Promise<{ tipo: string; bandeira: string | null }> {
-    const res = await fetch(`${BASE}/v1/payments/${paymentId}`, {
-      headers: this._headers(),
-    });
-    if (!res.ok) throw new Error(`Point payment ${res.status}`);
-    const b = (await res.json()) as {
-      payment_type_id?: string;
-      payment_method_id?: string;
-    };
-    return classificarPagamento(b.payment_type_id, b.payment_method_id);
+  async acharAprovadoPorPedido(orderId: string): Promise<PagamentoMp | null> {
+    const b = (await this.ler(
+      `/v1/payments/search?external_reference=${encodeURIComponent(orderId)}&sort=date_created&criteria=desc`,
+      'os pagamentos do pedido',
+    )) as { results?: unknown[] };
+    for (const r of b.results ?? []) {
+      const p = lerPagamentoMp(r);
+      if (p.id && p.status === 'approved') return p;
+    }
+    return null;
   }
 
-  /** Cancela a intent (só enquanto não finalizada). */
-  async cancelar(intentId: string): Promise<void> {
-    await fetch(
-      `${BASE}/point/integration-api/devices/${this.deviceId}/payment-intents/${intentId}`,
-      { method: 'DELETE', headers: this._headers() },
-    ).catch(() => undefined);
+  /**
+   * Cancela a cobrança. O Mercado Pago só aceita enquanto a maquininha não a pegou (`OPEN`): depois
+   * disso, cancela-se nela. Por isso o resultado importa — "pedi para cancelar" não é "cancelou", e
+   * a cobrança que segue na tela da maquininha ainda pode ser paga.
+   */
+  async cancelar(intentId: string): Promise<CancelamentoNaPoint> {
+    try {
+      const res = await fetch(
+        `${BASE}/point/integration-api/devices/${this.deviceId}/payment-intents/${encodeURIComponent(intentId)}`,
+        {
+          method: 'DELETE',
+          headers: this._headers(),
+          signal: AbortSignal.timeout(PRAZO_CANCELAR_MS),
+        },
+      );
+      if (res.ok) return 'cancelada';
+      return res.status === 429 || res.status >= 500
+        ? 'sem_resposta'
+        : 'recusada';
+    } catch {
+      return 'sem_resposta';
+    }
   }
 
   _headers(): Record<string, string> {
@@ -193,6 +334,33 @@ export class MercadoPagoPointGateway {
       Authorization: `Bearer ${this.accessToken}`,
       'Content-Type': 'application/json',
     };
+  }
+
+  /** GET que ou devolve o corpo, ou lança `PspSemRespostaError` — nunca inventa uma situação. */
+  private async ler(caminho: string, oQue: string): Promise<unknown> {
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}${caminho}`, {
+        headers: this._headers(),
+        signal: AbortSignal.timeout(PRAZO_CONSULTA_MS),
+      });
+    } catch (e) {
+      throw new PspSemRespostaError(
+        `Mercado Pago não respondeu ao consultar ${oQue}: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    if (!res.ok) {
+      throw new PspSemRespostaError(
+        `Mercado Pago respondeu ${res.status} ao consultar ${oQue}.`,
+      );
+    }
+    try {
+      return await res.json();
+    } catch {
+      throw new PspSemRespostaError(
+        `A resposta do Mercado Pago sobre ${oQue} chegou incompleta.`,
+      );
+    }
   }
 
   _mapState(state: string, paymentStatus?: string): PointStatus {
@@ -208,10 +376,53 @@ export class MercadoPagoPointGateway {
         return 'cancelled';
       case 'ERROR':
         return 'error';
-      default: // OPEN | ON_TERMINAL | PROCESSING | …
+      default: // OPEN | ON_TERMINAL | PROCESSING | CONFIRMATION_REQUIRED | …
         return 'pending';
     }
   }
+
+  /** O pagamento respondeu: é ele quem decide. Recusado só encerra se a cobrança também acabou. */
+  _mapPagamento(status: string, estadoDaIntent: string): PointStatus {
+    switch (status) {
+      case 'approved':
+        return 'approved';
+      case 'refunded':
+      case 'charged_back':
+        return 'refunded';
+      case 'rejected':
+      case 'cancelled':
+        // Com a cobrança ainda na maquininha o cliente pode passar outro cartão.
+        return ESTADOS_FINAIS_DA_INTENT.has(estadoDaIntent)
+          ? 'error'
+          : 'pending';
+      default: // pending | in_process | authorized
+        return 'pending';
+    }
+  }
+}
+
+/** Estados da intent que não mudam mais (daqui em diante, a maquininha não cobra por ela). */
+const ESTADOS_FINAIS_DA_INTENT = new Set([
+  'FINISHED',
+  'CONFIRMATION_REQUIRED',
+  'CANCELED',
+  'ABANDONED',
+  'ERROR',
+]);
+
+/** Lê um pagamento de `/v1/payments` (consulta e busca devolvem o mesmo formato). */
+function lerPagamentoMp(bruto: unknown): PagamentoMp {
+  const b = (bruto ?? {}) as {
+    id?: string | number;
+    status?: string;
+    payment_type_id?: string;
+    payment_method_id?: string;
+  };
+  return {
+    id: b.id != null ? String(b.id) : '',
+    status: String(b.status ?? ''),
+    ...classificarPagamento(b.payment_type_id, b.payment_method_id),
+  };
 }
 
 /** Uma maquininha Point da conta (para o admin escolher o device_id). */

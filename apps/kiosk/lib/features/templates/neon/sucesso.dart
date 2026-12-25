@@ -12,7 +12,8 @@ const _t = neonTokens;
 /// brilho, recibo saindo da impressora e confete [accent, accent2, ciano, branco].
 ///
 /// Avisos de segurança (ERR-022/V20) com os MESMOS textos, condições e chaves da GoGen:
-/// pague no caixa (`dinheiro`), comprovante não impresso (`impresso == false`) e cupom
+/// senha que o painel não chama (`provisoria`), pague no caixa (`dinheiro`), comprovante não
+/// impresso (`impresso == false`) e cupom
 /// fiscal não impresso (`fiscal == false`).
 class NeonSucessoView extends StatelessWidget {
   const NeonSucessoView({super.key, required this.p});
@@ -59,12 +60,20 @@ class NeonSucessoView extends StatelessWidget {
                         ),
                         SizedBox(height: context.dz(28)),
                         _Senha(p: p),
+                        if (p.provisoria) ...[
+                          SizedBox(height: context.dz(20)),
+                          const _Aviso(
+                            chave: 'aviso-senha-provisoria',
+                            icone: Icons.confirmation_number_outlined,
+                            texto: textoSenhaProvisoria,
+                          ),
+                        ],
                         if (p.dinheiro) ...[
                           SizedBox(height: context.dz(20)),
                           const _Aviso(
                             chave: 'aviso-caixa',
                             icone: Icons.point_of_sale_rounded,
-                            titulo: 'PAGUE NO CAIXA PARA RETIRAR',
+                            titulo: textoPagueNoCaixa,
                             texto: 'dirija-se ao caixa, informe a senha e efetue o pagamento',
                           ),
                         ],
@@ -135,7 +144,7 @@ class _Senha extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: context.dz(48), vertical: context.dz(28)),
       decoration: BoxDecoration(color: _t.surface, borderRadius: BorderRadius.circular(context.dz(_t.raio))),
       child: Column(children: [
-        Text('Sua senha', style: neonTexto(context.dz(28), cor: _t.muted)),
+        Text(p.rotuloDaSenha, style: neonTexto(context.dz(28), cor: _t.muted)),
         SizedBox(height: context.dz(6)),
         FittedBox(
           fit: BoxFit.scaleDown,
@@ -151,7 +160,7 @@ class _Senha extends StatelessWidget {
           ),
         ),
         SizedBox(height: context.dz(10)),
-        Text('Vamos chamar sua senha no painel',
+        Text(p.fraseDaSenha,
             textAlign: TextAlign.center, style: neonTexto(context.dz(32), altura: 1.4)),
       ]),
     );

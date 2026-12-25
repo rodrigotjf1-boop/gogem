@@ -707,7 +707,7 @@ void main() {
       await _passos(t, 2);
       expect(find.text('247'), findsOneWidget);
       expect(find.byKey(const ValueKey('aviso-caixa')), findsOneWidget);
-      expect(find.text('PAGUE NO CAIXA PARA RETIRAR'), findsOneWidget);
+      expect(find.text('PAGUE NO CAIXA PARA SER PRODUZIDO'), findsOneWidget);
       expect(find.text('DIRIJA-SE AO CAIXA PARA PAGAR'), findsOneWidget);
       expect(find.text('PEDIDO ENVIADO!'), findsOneWidget);
       expect(find.byKey(const ValueKey('aviso-sem-cupom')), findsOneWidget);

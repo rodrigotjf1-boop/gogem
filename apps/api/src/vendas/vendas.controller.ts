@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { ApiOkResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { DeviceCtx } from '../auth/device-ctx.decorator';
 import {
@@ -6,7 +6,11 @@ import {
   DeviceTokenGuard,
 } from '../auth/device-token.guard';
 import type { DeviceUser } from '../auth/device-token.guard';
-import { VendaTotemDto, VendaFalhaTotemDto } from './dto/venda-totem.dto';
+import {
+  ConferirVendaDto,
+  VendaFalhaTotemDto,
+  VendaTotemDto,
+} from './dto/venda-totem.dto';
 import { VendasService } from './vendas.service';
 
 /**
@@ -29,6 +33,23 @@ export class VendasController {
   })
   registrar(@DeviceCtx() ctx: DeviceUser, @Body() dto: VendaTotemDto) {
     return this.vendas.registrarVendaTotem(
+      {
+        tenantId: ctx.tenantId,
+        deviceId: ctx.deviceId,
+        unidadeId: ctx.unidadeId,
+      },
+      dto,
+    );
+  }
+
+  @Post('conferir')
+  @HttpCode(200)
+  @ApiOkResponse({
+    description:
+      'Antes de cobrar: a venda passaria no Regem? `confere: false` traz o `motivo` para o cliente; com `tentarDeNovo`, o impedimento é passageiro (Regem fora do ar). Sem como conferir, `confere: true`. Não registra venda.',
+  })
+  conferir(@DeviceCtx() ctx: DeviceUser, @Body() dto: ConferirVendaDto) {
+    return this.vendas.conferirVendaTotem(
       {
         tenantId: ctx.tenantId,
         deviceId: ctx.deviceId,

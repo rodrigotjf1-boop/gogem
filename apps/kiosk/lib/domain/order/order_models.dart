@@ -50,6 +50,36 @@ class ItemCarrinho {
       selecoes: selecoes,
       quantidade: q,
       observacao: observacao);
+
+  /// A mesma linha com o cadastro de AGORA (preço, código, opções). O carrinho guarda o produto
+  /// de quando o cliente o pôs: cobrar por ele depois de uma mudança é a loja recusar a venda já
+  /// paga. Nulo = não dá mais para pedir assim (o produto ou uma opção escolhida saiu).
+  ItemCarrinho? pelo(MenuSnapshot menu) {
+    final novo = menu.porId(produto.id);
+    if (novo == null || !novo.disponivel) return null;
+    final escolhas = <String, List<OpcaoComplemento>>{};
+    for (final g in novo.grupos) {
+      final deAgora = <OpcaoComplemento>[];
+      for (final antes in selecoes[g.id] ?? const <OpcaoComplemento>[]) {
+        final i = g.opcoes.indexWhere((o) => o.id == antes.id);
+        if (i < 0) return null;
+        deAgora.add(g.opcoes[i]);
+      }
+      if (!selecaoValida(g, deAgora)) return null;
+      if (deAgora.isNotEmpty) escolhas[g.id] = deAgora;
+    }
+    // Escolha feita num grupo que não existe mais: some do pedido sem o cliente saber.
+    final escolhidas = todasOpcoes.length;
+    if (escolhas.values.fold<int>(0, (s, l) => s + l.length) != escolhidas) {
+      return null;
+    }
+    return ItemCarrinho(
+        linhaId: linhaId,
+        produto: novo,
+        selecoes: escolhas,
+        quantidade: quantidade,
+        observacao: observacao);
+  }
 }
 
 /// Formas do totem. `dinheiro` é pago no CAIXA (não cobra no totem): finaliza

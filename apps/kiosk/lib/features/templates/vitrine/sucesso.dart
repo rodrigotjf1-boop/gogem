@@ -12,7 +12,8 @@ import 'vitrine_ui.dart';
 /// contando, o recibo saindo (só quando imprimiu) e confete `[accent, accent2, branco]`.
 ///
 /// Avisos de segurança (ERR-022/V20) com os MESMOS textos e chaves da GoGen:
-/// `aviso-caixa` (dinheiro), `aviso-sem-cupom` (`impresso: false`) e `aviso-sem-nota`
+/// `aviso-senha-provisoria`, `aviso-caixa` (dinheiro), `aviso-sem-cupom` (`impresso: false`) e
+/// `aviso-sem-nota`
 /// (`fiscal: false`). O timer de volta ao início é da `ConfirmacaoScreen`.
 class VitrineSucessoView extends StatelessWidget {
   const VitrineSucessoView({super.key, required this.p});
@@ -58,13 +59,22 @@ class VitrineSucessoView extends StatelessWidget {
                             textAlign: TextAlign.center, style: context.vDisplay(88, altura: 1)),
                         SizedBox(height: context.dz(30)),
                         _Senha(p: p),
+                        if (p.provisoria) ...[
+                          SizedBox(height: context.dz(20)),
+                          AvisoVitrine(
+                            key: const ValueKey('aviso-senha-provisoria'),
+                            icone: Icons.confirmation_number_outlined,
+                            child: Text(textoSenhaProvisoria,
+                                style: context.vTexto(26, peso: FontWeight.w800, cor: t.accent, altura: 1.3)),
+                          ),
+                        ],
                         if (p.dinheiro) ...[
                           SizedBox(height: context.dz(24)),
                           AvisoVitrine(
                             key: const ValueKey('aviso-caixa'),
                             icone: Icons.point_of_sale_rounded,
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text('PAGUE NO CAIXA PARA RETIRAR',
+                              Text(textoPagueNoCaixa,
                                   style: context.vTexto(30, peso: FontWeight.w800, altura: 1.2)),
                               SizedBox(height: context.dz(6)),
                               Text('dirija-se ao caixa, informe a senha e efetue o pagamento',
@@ -150,7 +160,7 @@ class _Senha extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: context.dz(48), vertical: context.dz(28)),
       decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(context.dz(t.raio))),
       child: Column(children: [
-        Text('Sua senha', style: context.vTexto(28, peso: FontWeight.w400, cor: t.muted)),
+        Text(p.rotuloDaSenha, style: context.vTexto(28, peso: FontWeight.w400, cor: t.muted)),
         FittedBox(
           fit: BoxFit.scaleDown,
           child: ContagemSenha(
@@ -160,7 +170,7 @@ class _Senha extends StatelessWidget {
           ),
         ),
         SizedBox(height: context.dz(6)),
-        Text('Vamos chamar sua senha no painel',
+        Text(p.fraseDaSenha,
             textAlign: TextAlign.center, style: context.vTexto(32, peso: FontWeight.w400, altura: 1.4)),
       ]),
     );

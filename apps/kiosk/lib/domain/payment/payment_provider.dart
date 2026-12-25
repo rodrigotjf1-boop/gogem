@@ -44,6 +44,9 @@ class HttpPixGateway implements PixGateway {
 
   @override
   Future<PixCharge> status(String chargeId) => _api.pixStatus(chargeId);
+
+  @override
+  Future<PixCharge> cancelar(String chargeId) => _api.pixCancelar(chargeId);
 }
 
 /// PixProvider ligado ao backend. A tela de PIX usa este (o QR + polling).
@@ -60,7 +63,9 @@ class HttpPointGateway implements PointGateway {
   final GogemApi _api;
 
   @override
-  Future<PointCharge> criar(PaymentRequest req) => _api.criarPoint(
+  Future<PointCharge> criar(PaymentRequest req) async {
+    try {
+      return await _api.criarPoint(
         amountCents: req.amountCents,
         orderId: req.orderId,
         tipo: switch (req.method) {
@@ -69,12 +74,22 @@ class HttpPointGateway implements PointGateway {
           _ => 'credit',
         },
       );
+    } on GogemApiException catch (e) {
+      // Nestes três o servidor escreve PARA O CLIENTE o que fazer (a maquininha está com outra
+      // cobrança aberta, recusou, não respondeu). Os outros são avisos técnicos.
+      final texto = e.mensagemDoServidor;
+      if (texto != null && const {409, 502, 503}.contains(e.status)) {
+        throw PaymentRefusedException(texto, code: '${e.status}');
+      }
+      rethrow;
+    }
+  }
 
   @override
   Future<PointCharge> status(String chargeId) => _api.pointStatus(chargeId);
 
   @override
-  Future<void> cancelar(String chargeId) => _api.pointCancelar(chargeId);
+  Future<PointCharge> cancelar(String chargeId) => _api.pointCancelar(chargeId);
 }
 
 /// PointProvider (cartão na maquininha). A tela usa quando cartão vai pro Point.
@@ -97,6 +112,10 @@ const String _kProvider =
 /// `--dart-define=GOGEM_PAYMENT_PROVIDER=mppoint`. A tela roteia o cartão pro
 /// fluxo do Point ("pague na maquininha"); o PIX segue no QR do totem.
 const bool cartaoViaPoint = _kProvider == 'mppoint';
+
+/// O que a tela lê. É um provider para o teste passar pelo caminho da maquininha: é o do app
+/// instalado nas lojas, e com a constante sozinha nenhum teste de tela chegava nele.
+final cartaoViaPointProvider = Provider<bool>((ref) => cartaoViaPoint);
 
 final paymentProviderProvider = Provider<PaymentProvider>((ref) {
   switch (_kProvider) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../../data/catalog/catalog_sync.dart';
 import '../../printing/fila_impressao.dart';
 import '../../printing/printer_providers.dart';
@@ -12,6 +13,10 @@ class HeartbeatNotifier extends Notifier<int> {
   Timer? _timer;
   static const _intervalo = Duration(seconds: 60);
 
+  /// A versão instalada ("0.6.13+44"): é por ela que o painel mostra quais totens já receberam uma
+  /// correção. Só muda com o app reiniciado — uma leitura basta.
+  String? _versao;
+
   @override
   int build() {
     ref.onDispose(() => _timer?.cancel());
@@ -23,6 +28,16 @@ class HeartbeatNotifier extends Notifier<int> {
     if (_timer != null) return;
     _enviar();
     _timer = Timer.periodic(_intervalo, (_) => _enviar());
+  }
+
+  Future<String?> _versaoDoApp() async {
+    if (_versao != null) return _versao;
+    try {
+      final info =
+          await PackageInfo.fromPlatform().timeout(const Duration(seconds: 2));
+      _versao = '${info.version}+${info.buildNumber}';
+    } catch (_) {/* sem a versão, o resto do sinal segue */}
+    return _versao;
   }
 
   Future<void> _enviar() async {
@@ -42,8 +57,9 @@ class HeartbeatNotifier extends Notifier<int> {
         'filaImpressao': fila,
         'impressoraOk': saude.prontaParaVenda,
         'papelAcabando': saude.pertoDoFim,
-        'appVersao': '0.3.0',
       };
+      final versao = await _versaoDoApp();
+      if (versao != null) status['appVersao'] = versao;
       if (cat.versao != null) status['versaoCatalogo'] = cat.versao;
 
       await ref.read(gogemApiProvider).heartbeat(status);

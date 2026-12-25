@@ -79,7 +79,7 @@ async function cabecalhosDaChamada(
   if (!cfg.ligacao) return cabecalhosDoRegem(cfg);
   const dmsId = clienteDmsIdDoGogem();
   if (!dmsId) {
-    throw new Error(
+    throw new RegemSemTokenError(
       'A conexão pelo Regem está guardada, mas este servidor não tem o "Conectar pelo Regem" ' +
         'configurado (o aplicativo do GoGeM no DMS ID). Avise o suporte do GoGeM.',
     );
@@ -91,7 +91,7 @@ async function cabecalhosDaChamada(
     logger.error(
       `O DMS ID não deu o token para o Regem: ${err instanceof Error ? err.message : String(err)}`,
     );
-    throw new Error(
+    throw new RegemSemTokenError(
       'O DMS ID não respondeu agora (o token para falar com o Regem). Tentamos de novo em instantes.',
     );
   }
@@ -129,6 +129,14 @@ export class RegemCredencialRecusadaError extends Error {
 
 /** Por onde o GoGeM fala com o Regem: o token colado ou a ligação do "Conectar pelo Regem". */
 export type ViaDaCredencial = 'token' | 'ligacao';
+
+/** Sem o token do DMS ID a chamada nem sai. Passageiro: a venda espera na fila do totem. */
+export class RegemSemTokenError extends Error {
+  constructor(mensagem: string) {
+    super(mensagem);
+    this.name = 'RegemSemTokenError';
+  }
+}
 
 /** O Regem pediu para esperar (429). Passageiro: a venda volta para a fila do totem. */
 export class RegemLimiteError extends Error {
@@ -253,6 +261,31 @@ export interface PedidoAoRegem {
    * ainda não está liberada", não "o token caiu" — bloquear as vendas por isso seria errado.
    */
   marcarRecusa?: boolean;
+}
+
+/** A saúde do Regem é um `select 1`: se nem ela responde neste prazo, a venda também não entraria. */
+const SAUDE_PRAZO_MS = 3_000;
+
+/**
+ * O Regem está de pé, com o banco dele? Rota pública, vai SEM credencial. É a segunda opinião de quem
+ * ficou sem resposta: uma rota lenta não pode ser lida como "o Regem caiu".
+ */
+export async function regemNoAr(
+  cfg: Pick<RegemConfig, 'base'>,
+): Promise<boolean> {
+  try {
+    const res = await fetch(`${cfg.base.replace(/\/$/, '')}/health`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(SAUDE_PRAZO_MS),
+    });
+    if (!res.ok) return false;
+    const b = (await res.json().catch(() => null)) as {
+      banco?: unknown;
+    } | null;
+    return b?.banco !== false;
+  } catch {
+    return false;
+  }
 }
 
 /**

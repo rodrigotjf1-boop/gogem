@@ -1,6 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { RegemConfigResolver, type RegemConfig } from './regem-config.resolver';
-import { chamarRegem, mensagemDoRegem } from './chamada-regem';
+import {
+  chamarRegem,
+  mensagemDoRegem,
+  RegemCredencialRecusadaError,
+  RegemLimiteError,
+  regemNoAr,
+  RegemSemTokenError,
+} from './chamada-regem';
 
 export { mensagemDoRegem };
 
@@ -56,6 +63,8 @@ export interface RegemVendaExternaBody {
   consumo?: 'local' | 'viagem';
   /** Nº do pedido no totem — string (o DTO do Regem valida `@IsString`). */
   senhaPlataforma?: string;
+  /** Nome que o cliente digitou no totem: sai na via da cozinha e na TV de senhas. */
+  cliente?: string;
 }
 
 /**
@@ -132,9 +141,38 @@ export class RegemRecusouError extends Error {
 /** Status do Regem que significam recusa DEFINITIVA da venda (o resto é passageiro). */
 const STATUS_RECUSA_DEFINITIVA = new Set([400, 422]);
 
+/**
+ * 409 com este código também é definitivo: a FALHA deste pagamento já está registrada no Regem com a
+ * mesma chave, então não há venda — e reenviar dá sempre o mesmo. (Os outros 409 seguem passageiros.)
+ */
+const CODIGO_FALHA_JA_REGISTRADA = 'PAGAMENTO_REGISTRADO_COMO_FALHA';
+
+function recusaDefinitiva(status: number, corpo: string): boolean {
+  return (
+    STATUS_RECUSA_DEFINITIVA.has(status) ||
+    (status === 409 && codigoDoRegem(corpo) === CODIGO_FALHA_JA_REGISTRADA)
+  );
+}
+
+/** O `code` que o Regem manda em algumas recusas (nulo quando não manda). */
+function codigoDoRegem(corpo: string): string | null {
+  try {
+    const b = JSON.parse(corpo) as { code?: unknown } | null;
+    return typeof b?.code === 'string' ? b.code : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface RegemVendaExternaResposta {
   comandaId: string;
   senha?: number;
+  /**
+   * A série da senha (`T` = totem). O número SOZINHO se repete: cada origem tem a sua contagem do
+   * dia, e o balcão também tem uma 5. Quem mostra a senha ao cliente mostra "T-5"
+   * (`senhaComSerie`). Ausente no Regem de antes da série por origem.
+   */
+  senhaPrefixo?: string | null;
   subtotal?: number;
   total?: number;
   nfce?: RegemNfce | null;
@@ -168,10 +206,54 @@ export interface RegemTotemDinheiroBody {
   cliente?: string;
   senhaPlataforma?: string;
   totalCentavos?: number;
+  /** Comer aqui ou viagem (o Regem de antes desta chave a ignora). */
+  consumo?: 'local' | 'viagem';
 }
+
+/**
+ * A senha como o cliente a lê e o balcão a chama: "T-5". Sem a série (Regem antigo), só o número.
+ */
+export function senhaComSerie(
+  senha: number | null | undefined,
+  prefixo: string | null | undefined,
+): number | string | null {
+  if (senha == null) return null;
+  return prefixo ? `${prefixo}-${senha}` : senha;
+}
+
+/** A venda que o totem está para cobrar (`POST /vendas/externa-pdv/conferir`). */
+export interface RegemConferirVendaBody {
+  itens: RegemVendaItem[];
+  /** O que vai ser cobrado, em CENTAVOS. */
+  totalCentavos: number;
+  taxaServicoPct?: number;
+}
+
+/** O que se soube da venda antes de cobrar. */
+export type RegemConferenciaDaVenda =
+  | { situacao: 'confere' }
+  | {
+      situacao: 'nao_confere';
+      /** `TOTAL_DIFERENTE_DO_COBRADO` | `CODIGO_NAO_ENCONTRADO` | … */
+      codigo: string | null;
+      /** O texto técnico do Regem (vai para o aviso da DMS, não para o cliente). */
+      mensagem: string | null;
+    }
+  /** A venda não entraria agora: o Regem está fora do ar, ou recusando a credencial da loja. */
+  | { situacao: 'indisponivel'; mensagem: string }
+  /** Não deu para conferir (Regem sem esta rota, resposta estranha). */
+  | { situacao: 'nao_se_sabe' };
+
+const NAO_SE_SABE: RegemConferenciaDaVenda = { situacao: 'nao_se_sabe' };
+
+/** O que o proxy da hospedagem responde quando não há Regem atrás dele (no meio de um deploy). */
+const SEM_REGEM_ATRAS = new Set([502, 503, 504]);
 
 /** Timeout padrão da requisição ao Regem (ms). */
 const FETCH_TIMEOUT_MS = 15_000;
+
+/** Prazo da conferência: o cliente já tocou em "pagar", e ela não pode segurar a venda. */
+const CONFERIR_TIMEOUT_MS = 3_500;
 
 /**
  * Prazo da VENDA paga (ms). Com NFC-e o Regem só responde depois da nota: até ~12 s na
@@ -204,7 +286,7 @@ export class RegemSalesClient {
       // Inclui o corpo do erro para diagnóstico (best-effort).
       const corpo = await res.text().catch(() => '');
       const mensagem = `Venda no Regem respondeu ${res.status} ${res.statusText} (${cfg.base}/vendas/externa-pdv): ${corpo}`;
-      if (STATUS_RECUSA_DEFINITIVA.has(res.status)) {
+      if (recusaDefinitiva(res.status, corpo)) {
         throw new RegemRecusouError(
           res.status,
           mensagemDoRegem(corpo),
@@ -215,6 +297,86 @@ export class RegemSalesClient {
     }
 
     return (await res.json()) as RegemVendaExternaResposta;
+  }
+
+  /**
+   * A venda passaria no Regem? Pergunta ANTES de cobrar, com a mesma conta da venda: item que saiu
+   * do cardápio ou preço que mudou agora só apareciam depois de o cliente pagar, e o caminho era o
+   * estorno.
+   *
+   * Também diz quando a venda NÃO entraria agora (`indisponivel`): cobrar nessa hora deixa o cliente
+   * pago e a cozinha sem o pedido. Na dúvida, `nao_se_sabe`, e quem chama segue com a venda — uma
+   * falha só desta conferência nunca impede a loja de vender.
+   */
+  async conferirVenda(
+    body: RegemConferirVendaBody,
+  ): Promise<RegemConferenciaDaVenda> {
+    let cfg: RegemConfig;
+    try {
+      cfg = await this.resolver.resolve();
+    } catch {
+      return NAO_SE_SABE; // loja sem a integração: nada muda para ela
+    }
+    let res: Response;
+    try {
+      res = await chamarRegem(this.resolver, cfg, {
+        caminho: '/vendas/externa-pdv/conferir',
+        metodo: 'POST',
+        corpo: body,
+        prazoMs: CONFERIR_TIMEOUT_MS,
+        rotulo: 'a conferência da venda',
+        // Rota nova: um 403 aqui diz "ainda não liberada", e não "o token caiu" — marcar a recusa
+        // seguraria as vendas.
+        marcarRecusa: false,
+      });
+    } catch (e) {
+      return await this.semResposta(cfg, e);
+    }
+    if (SEM_REGEM_ATRAS.has(res.status)) {
+      return await this.semResposta(
+        cfg,
+        new Error(`O Regem respondeu ${res.status}`),
+      );
+    }
+    if (res.status === 401) {
+      // A mesma credencial da venda: ela também seria recusada, e esperaria na fila com o cliente pago.
+      return {
+        situacao: 'indisponivel',
+        mensagem: 'O Regem recusou a credencial da loja (401)',
+      };
+    }
+    if (!res.ok) return NAO_SE_SABE;
+    const b = (await res.json().catch(() => null)) as {
+      confere?: unknown;
+      code?: unknown;
+      message?: unknown;
+    } | null;
+    if (b?.confere === true) return { situacao: 'confere' };
+    if (b?.confere !== false) return NAO_SE_SABE;
+    return {
+      situacao: 'nao_confere',
+      codigo: typeof b.code === 'string' ? b.code : null,
+      mensagem: typeof b.message === 'string' ? b.message : null,
+    };
+  }
+
+  /**
+   * A conferência ficou sem resposta. A venda também ficaria? Sem credencial ou no limite de chamadas,
+   * sim. Se foi a rede, pergunta se o Regem está de pé: uma rota lenta não pode parar as vendas.
+   */
+  private async semResposta(
+    cfg: RegemConfig,
+    erro: unknown,
+  ): Promise<RegemConferenciaDaVenda> {
+    const semCredencial =
+      erro instanceof RegemCredencialRecusadaError ||
+      erro instanceof RegemLimiteError ||
+      erro instanceof RegemSemTokenError;
+    if (!semCredencial && (await regemNoAr(cfg))) return NAO_SE_SABE;
+    return {
+      situacao: 'indisponivel',
+      mensagem: erro instanceof Error ? erro.message : String(erro),
+    };
   }
 
   /**
@@ -247,21 +409,27 @@ export class RegemSalesClient {
       throw new Error(mensagem);
     }
     // Resposta pode vir vazia/variada — parse defensivo. A SENHA da retirada (a
-    // que a cozinha/balcão chama) pode vir como `senha`, `numero` ou
-    // `senhaPlataforma`: normaliza para `senha`, pois o totem mostra ESSA senha
-    // (senão o cliente sai com a senha local e o balcão chama outra).
+    // que a cozinha/balcão chama) vale mais em `displayId`: é a GRAVADA no pedido. No
+    // reenvio do mesmo pedido o Regem devolvia em `senha` uma nova, que ninguém chamaria.
+    // `numero` e `senhaPlataforma` são de versões antigas. Normaliza para `senha`, pois o
+    // totem mostra ESSA senha (senão o cliente sai com a local e o balcão chama outra).
     const b = (await res.json().catch(() => ({}))) as {
       comandaId?: string;
+      displayId?: number | string;
       senha?: number | string;
+      senhaPrefixo?: string | null;
       numero?: number | string;
       senhaPlataforma?: number | string;
       total?: number;
     };
-    const senhaRaw = b.senha ?? b.numero ?? b.senhaPlataforma;
-    const senha = senhaRaw == null ? undefined : Number(senhaRaw);
     return {
       comandaId: b.comandaId,
-      senha: senha != null && Number.isFinite(senha) ? senha : undefined,
+      senha:
+        inteiro(b.displayId) ??
+        inteiro(b.senha) ??
+        inteiro(b.numero) ??
+        inteiro(b.senhaPlataforma),
+      senhaPrefixo: b.senhaPrefixo ?? null,
       total: b.total,
     } as RegemVendaExternaResposta;
   }
@@ -292,4 +460,11 @@ export class RegemSalesClient {
       // totem; a recusa do token novo já ficou marcada no painel).
     }
   }
+}
+
+/** Senha é número inteiro; texto vazio ou com letras não serve. */
+function inteiro(v: number | string | null | undefined): number | undefined {
+  if (v == null || String(v).trim() === '') return undefined;
+  const n = Number(v);
+  return Number.isInteger(n) ? n : undefined;
 }

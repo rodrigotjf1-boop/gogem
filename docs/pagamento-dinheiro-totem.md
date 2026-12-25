@@ -15,8 +15,8 @@ decide o destino no Regem conforme o caso:
 | **Falha** no pagamento (erro/recusa/timeout/cancelamento) | `POST /vendas/externa-pdv/falha` | Cupom **"falha no pagamento"** + motivo. Sem caixa/estoque. |
 | **Cartão/PIX aprovado** | `POST /vendas/externa-pdv` (já existia) | Venda fechada normal (caixa/estoque/KDS). |
 
-Ambos os novos são **idempotentes** por `idempotencyKey` e **best-effort** (404 até o
-endpoint subir = ignorado; nada quebra no totem).
+Os dois são **idempotentes** por `idempotencyKey`. O dinheiro que não chegou ao Regem fica na fila do totem, que
+reenvia; a falha é só um aviso (se não chegar, nada quebra).
 
 ### Dinheiro → `POST /delivery/totem-dinheiro`
 ```jsonc
@@ -25,11 +25,13 @@ endpoint subir = ignorado; nada quebra no totem).
   "itens": [ { "codigoPdv": "...", "quantidade": 1 } ],
   "cliente": "Fulano",         // opcional
   "senhaPlataforma": "123",    // opcional (nº do pedido no totem)
-  "totalCentavos": 3390        // opcional (o Regem recalcula pelo preço do servidor)
+  "totalCentavos": 3390,       // opcional (o Regem recalcula pelo preço do servidor)
+  "consumo": "local"           // comer aqui ("local") ou "viagem": MESA/VIAGEM na comanda da cozinha
 }
 ```
-Auth = `X-Sync-Token` (o mesmo do `/delivery/ingest`). Resposta: parse defensivo — se
-vier `{ comandaId, senha }`, o totem mostra a senha; senão usa a **senha local**.
+Auth = `X-Sync-Token` (o mesmo do `/delivery/ingest`). Resposta: a senha é a do `displayId` do pedido (repetir o mesmo
+pedido dá sempre a mesma) com a letra da série em `senhaPrefixo` — o cliente lê **"T-5"**. Sem resposta do Regem, o totem
+usa a **senha local** e diz que ela é provisória.
 
 ### Falha → `POST /vendas/externa-pdv/falha`
 ```jsonc
@@ -48,8 +50,10 @@ Reporta **erros E cancelamentos** (o `motivo` distingue).
 
 **Totem (Flutter):**
 - `FormaPagamento.dinheiro` + botão **Dinheiro** (telas padrão + GoGen) — finaliza **sem cobrar**.
-- Cupom do cliente: destaque **"EFETUAR PAGAMENTO NO CAIXA"** (`recibo.dart`).
-- Confirmação: **contador de 40s** (auto-retorno) + box **"PAGUE NO CAIXA PARA RETIRAR"** no dinheiro.
+- Cupom do cliente: **"PAGUE NO CAIXA PARA SER PRODUZIDO"** em duas tarjas pretas, de um lado ao outro do papel
+  (`recibo.dart`; em duas linhas porque a frase não cabe numa só em letra grande).
+- Confirmação: **contador de 40s** (auto-retorno) + a mesma frase, **"PAGUE NO CAIXA PARA SER PRODUZIDO"**, nas sete
+  telas de sucesso.
 - `reportarFalha` best-effort no `_falhaPagamento` (erro/cancelamento).
 
 **Backend (NestJS):**
@@ -62,15 +66,17 @@ Reporta **erros E cancelamentos** (o `motivo` distingue).
 - `POST /delivery/totem-dinheiro` → cria a retirada "Totem GoGeM" a receber; cobra/finaliza no balcão.
 - `POST /vendas/externa-pdv/falha` → lista o cupom "falha no pagamento" + motivo.
 
-## Cancelamentos (Regem → GoGeM) — cross-cutting (ainda pendente)
+## Cancelamentos (Regem → GoGeM)
 
-Regra: **o cancelamento de um pedido já criado nasce no Regem** (dono de estoque/perda/caixa); o GoGeM **espelha**. O totem/GoGeM **não origina** cancel de pedido pro Regem.
-- **Gap atual:** não existe canal de cancel Regem→GoGeM (só catálogo `/sync/regem/publicar`).
-- **Proposta:** inbound no GoGeM `POST /sync/regem/pedido-cancelado` (`x-sync-token`, por `idempotencyKey`/`regemComandaId`) → `Pedido.status='cancelado'`. Relatórios já filtram `cancelado`.
+Regra: **o cancelamento de um pedido já criado nasce no Regem** (dono de estoque/perda/caixa); o GoGeM **espelha** e o
+totem nunca origina. O Regem avisa pelo aviso assinado `pedido.cancelado` (ou `POST /sync/regem/pedido-cancelado`), o
+GoGeM cancela o pedido e devolve o pagamento de cartão ou PIX — acompanhado até voltar
+(`pagamento-conferido-ate-o-fim.md`).
 
 ## Decisões
 
 - **Dinheiro = retirada "a receber"** (NÃO venda fechada) → financeiro correto: só entra no caixa quando pago no balcão.
-- **Best-effort** nos dois relays novos (o cliente já tem o cupom / vê o erro na tela). ⚠️ *Tradeoff:* uma falha transitória do relay do dinheiro não tem auto-retry — nesse caso raro o pedido não aparece na Retirada do Regem. Se quiser garantia (retry via fila do totem), é trocar o best-effort por re-throw.
+- **Dinheiro:** se o Regem não responde, o GoGeM devolve o erro e a fila do totem reenvia até ele receber (ERR-015); o
+  cliente já saiu com o cupom. **Falha:** best-effort (o cliente já viu o erro na tela).
 - Idempotência dupla `(tenantId, idempotencyKey)` local + dedupe no Regem.
 - Vale nos **dois modelos** (nuvem hoje, edge amanhã) — mesmos contratos.

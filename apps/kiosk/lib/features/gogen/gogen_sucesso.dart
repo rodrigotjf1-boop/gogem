@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../templates/comum/sucesso_comum.dart';
 import 'gogen_tokens.dart';
 
 /// Tela de sucesso no visual **GoGen**: selo flame com check, senha GIGANTE em
@@ -14,6 +15,7 @@ class GogenSucessoView extends StatelessWidget {
     this.dinheiro = false,
     this.segundos = 0,
     this.fiscal = true,
+    this.provisoria = false,
   });
 
   final String senha;
@@ -30,6 +32,9 @@ class GogenSucessoView extends StatelessWidget {
   /// `false` quando a loja emite NFC-e e o DANFE não saiu no papel: o cliente tem direito à
   /// nota e é mandado ao balcão. Antes este modelo não mostrava o aviso.
   final bool fiscal;
+
+  /// `true` = a loja não respondeu a tempo: [senha] é a do totem, e o balcão vai chamar outra.
+  final bool provisoria;
 
   @override
   Widget build(BuildContext context) {
@@ -64,8 +69,30 @@ class GogenSucessoView extends StatelessWidget {
                     const Text('Pedido confirmado!',
                         style: TextStyle(fontWeight: FontWeight.w900, fontSize: 34, color: GogenColors.ink)),
                     const SizedBox(height: 6),
-                    const Text('retire pelo número',
-                        style: TextStyle(fontSize: 18, color: GogenColors.ink2)),
+                    Text(
+                        provisoria
+                            ? 'mostre este número no balcão'
+                            : 'retire pelo número',
+                        style: const TextStyle(
+                            fontSize: 18, color: GogenColors.ink2)),
+                    if (provisoria)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+                        child: Container(
+                          key: const ValueKey('aviso-senha-provisoria'),
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: GogenColors.flame1.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: GogenColors.flame1),
+                          ),
+                          child: const Text(
+                            textoSenhaProvisoria,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: GogenColors.flame1, fontSize: 15, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
                     if (dinheiro)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
@@ -85,7 +112,8 @@ class GogenSucessoView extends StatelessWidget {
                                 Icon(Icons.point_of_sale_rounded,
                                     color: GogenColors.flame1, size: 40),
                                 SizedBox(height: 8),
-                                Text('PAGUE NO CAIXA PARA RETIRAR',
+                                Text(textoPagueNoCaixa,
+                                    textAlign: TextAlign.center,
                                     style: TextStyle(
                                         color: GogenColors.ink,
                                         fontSize: 20,
@@ -142,14 +170,17 @@ class GogenSucessoView extends StatelessWidget {
                       opacity: entrada.clamp(0, 1),
                       child: ShaderMask(
                         shaderCallback: (r) => GogenColors.grad.createShader(r),
-                        child: Text(
-                          senha,
-                          key: const ValueKey('senha'),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 128,
-                            height: 1,
-                            color: Colors.white,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            senha,
+                            key: const ValueKey('senha'),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 128,
+                              height: 1,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),

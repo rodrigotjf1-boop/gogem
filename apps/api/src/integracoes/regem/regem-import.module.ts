@@ -25,6 +25,6 @@ import { RegemSyncPoller } from './regem-sync.poller';
     RegemAvisosService,
     RegemSyncPoller,
   ],
-  exports: [RegemImportService, RegemAvisosService],
+  exports: [RegemImportService, RegemInboundService, RegemAvisosService],
 })
 export class RegemImportModule {}

@@ -42,14 +42,22 @@ class GogemApiException implements Exception {
   final int status;
   final String mensagem;
 
-  /// A mensagem do servidor, limpa (o `message` do corpo JSON), para mostrar e registrar.
-  String get motivo {
+  /// O `message` do corpo JSON — o texto que o servidor escreveu. Nulo quando o corpo é outra
+  /// coisa (página de erro da hospedagem, conexão cortada).
+  String? get mensagemDoServidor {
     try {
       final b = jsonDecode(mensagem);
       final m = b is Map ? b['message'] : null;
-      if (m is List) return m.join('; ');
+      if (m is List && m.isNotEmpty) return m.join('; ');
       if (m is String && m.trim().isNotEmpty) return m.trim();
     } catch (_) {/* corpo não é JSON */}
+    return null;
+  }
+
+  /// A mensagem do servidor, limpa, para mostrar e registrar.
+  String get motivo {
+    final m = mensagemDoServidor;
+    if (m != null) return m;
     final t = mensagem.trim();
     return t.length > 200 ? t.substring(0, 200) : t;
   }
@@ -66,6 +74,42 @@ bool recusaDefinitiva(int status) => status == 400 || status == 422;
 /// responde depois da nota: ~12 s no pior caso da primeira vez, até 25 s quando a repetição
 /// espera uma emissão em andamento. 45 s é o combinado com o Regem (#574).
 const prazoVendaTotem = Duration(seconds: 45);
+
+/// Os limites do servidor para os textos livres do totem. Passar deles é 400, e com a recusa se
+/// perde o aviso INTEIRO — por isso o texto sai daqui cortado.
+const _limiteMotivo = 500, _limiteMensagem = 500, _limiteDetalhe = 4000;
+
+String _cortado(String texto, int limite) =>
+    texto.length > limite ? texto.substring(0, limite) : texto;
+
+/// A senha que a LOJA deu ao pedido, como o cliente vai ouvi-la: com a letra da série quando ela
+/// existe ("T-5"). O número sozinho se repete com o do balcão no mesmo dia. A nuvem já manda
+/// pronta; o servidor da loja manda o número e a letra (`senhaPrefixo`) separados.
+/// Nulo = a resposta não trouxe senha.
+String? senhaDaResposta(Map<String, dynamic> resposta) {
+  final senha = '${resposta['senha'] ?? ''}'.trim();
+  if (senha.isEmpty) return null;
+  final letra = '${resposta['senhaPrefixo'] ?? ''}'.trim();
+  return letra.isEmpty || senha.contains('-') ? senha : '$letra-$senha';
+}
+
+/// Só o número da senha ("T-5" → 5), para os campos numéricos da API.
+int? numeroDaSenha(String? senha) => int.tryParse((senha ?? '').split('-').last);
+
+/// O que o sistema da loja diz do pedido ANTES de cobrar.
+class ConferenciaDaVenda {
+  const ConferenciaDaVenda(
+      {required this.confere, this.motivo, this.tentarDeNovo = false});
+
+  /// `false` = não cobre: a venda seria recusada depois de o cliente pagar.
+  final bool confere;
+
+  /// O texto para o cliente, quando não confere.
+  final String? motivo;
+
+  /// O impedimento é passageiro (a loja está fora do ar): vale conferir de novo em segundos.
+  final bool tentarDeNovo;
+}
 
 /// Cliente HTTP do GoGeM.
 ///
@@ -203,8 +247,8 @@ class GogemApi {
             headers: {..._headers, 'Content-Type': 'application/json'},
             body: jsonEncode({
               'nivel': nivel,
-              'mensagem': mensagem,
-              if (detalhe != null) 'detalhe': detalhe,
+              'mensagem': _cortado(mensagem, _limiteMensagem),
+              if (detalhe != null) 'detalhe': _cortado(detalhe, _limiteDetalhe),
               if (appVersao != null) 'appVersao': appVersao,
             }),
           )
@@ -234,6 +278,32 @@ class GogemApi {
       return b is Map<String, dynamic> ? b : <String, dynamic>{};
     }
     throw GogemApiException(res.statusCode, res.body);
+  }
+
+  /// POST /vendas/conferir — ANTES de cobrar: este pedido vira venda no sistema da loja, com
+  /// estes itens e este total? Não registra nada. LANÇA quando não dá para saber (sem rede,
+  /// servidor antigo, resposta que não se entende) — quem chama segue com a venda.
+  Future<ConferenciaDaVenda> conferirVenda(
+      {required List<dynamic> itens, required int totalCentavos}) async {
+    final res = await _client
+        .post(Uri.parse('$baseUrl/vendas/conferir'),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode({'itens': itens, 'totalCentavos': totalCentavos}))
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw GogemApiException(res.statusCode, res.body);
+    }
+    final b = jsonDecode(utf8.decode(res.bodyBytes));
+    final confere = b is Map ? b['confere'] : null;
+    if (confere is! bool) {
+      throw GogemApiException(res.statusCode, 'conferência sem resposta');
+    }
+    final motivo = '${b['motivo'] ?? ''}'.trim();
+    return ConferenciaDaVenda(
+      confere: confere,
+      motivo: motivo.isEmpty ? null : motivo,
+      tentarDeNovo: b['tentarDeNovo'] == true,
+    );
   }
 
   /// K4 — POST /vendas/retido: registra o pedido no servidor da loja ANTES de cobrar.
@@ -306,7 +376,7 @@ class GogemApi {
             headers: {..._headers, 'Content-Type': 'application/json'},
             body: jsonEncode({
               'orderId': orderId,
-              'motivo': motivo.length > 500 ? motivo.substring(0, 500) : motivo,
+              'motivo': _cortado(motivo, _limiteMotivo),
               if (etapa != null) 'etapa': etapa,
               if (senha != null) 'senha': senha,
               if (itens != null && itens.isNotEmpty) 'itens': itens,
@@ -342,6 +412,9 @@ class GogemApi {
   /// POST /vendas/falha — reporta um pagamento que NÃO passou (erro/recusa/
   /// timeout/cancelamento) + o `motivo`. O backend relata ao Regem (cupom "não
   /// passou"). BEST-EFFORT: nunca propaga — o cliente já vê o erro na tela.
+  ///
+  /// Leva também a desistência do cliente: é ela que faz a nuvem devolver um pagamento que
+  /// caia depois.
   Future<void> reportarFalha(Map<String, dynamic> corpo,
       {required String motivo}) async {
     if (deviceToken == null || deviceToken!.isEmpty) return;
@@ -350,7 +423,7 @@ class GogemApi {
           .post(
             Uri.parse('$baseUrl/vendas/falha'),
             headers: {..._headers, 'Content-Type': 'application/json'},
-            body: jsonEncode({...corpo, 'motivo': motivo}),
+            body: jsonEncode({...corpo, 'motivo': _cortado(motivo, _limiteMotivo)}),
           )
           .timeout(const Duration(seconds: 8));
     } catch (_) {
@@ -412,6 +485,21 @@ class GogemApi {
     return _pixDe(jsonDecode(utf8.decode(res.bodyBytes)));
   }
 
+  /// POST /pagamentos/pix/:id/cancelar — o QR deixa de valer. A resposta diz o que valeu:
+  /// `approved` = o cliente pagou antes. O servidor pergunta ao Mercado Pago: leva alguns
+  /// segundos.
+  Future<PixCharge> pixCancelar(String id) async {
+    final res = await _client
+        .post(Uri.parse('$baseUrl/pagamentos/pix/$id/cancelar'),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: '{}')
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw GogemApiException(res.statusCode, res.body);
+    }
+    return _pixDe(jsonDecode(utf8.decode(res.bodyBytes)));
+  }
+
   PixCharge _pixDe(dynamic b) {
     final m = (b as Map).cast<String, dynamic>();
     final exp = m['expiresAt'];
@@ -459,12 +547,19 @@ class GogemApi {
     return _pointDe(jsonDecode(utf8.decode(res.bodyBytes)));
   }
 
-  /// POST /pagamentos/point/:id/cancelar — cancela a cobrança (a maquininha para).
-  Future<void> pointCancelar(String id) async {
-    final uri = Uri.parse('$baseUrl/pagamentos/point/$id/cancelar');
-    await _client
-        .post(uri, headers: {..._headers, 'Content-Type': 'application/json'})
-        .timeout(const Duration(seconds: 12));
+  /// POST /pagamentos/point/:id/cancelar — cancela a cobrança. A resposta diz o que valeu:
+  /// `approved` = o cliente passou o cartão antes. `aceitaAprovado` avisa o servidor de que este
+  /// app sabe ouvir isso — os antigos ignoravam a resposta, e para eles o valor é devolvido.
+  Future<PointCharge> pointCancelar(String id) async {
+    final res = await _client
+        .post(Uri.parse('$baseUrl/pagamentos/point/$id/cancelar'),
+            headers: {..._headers, 'Content-Type': 'application/json'},
+            body: jsonEncode({'aceitaAprovado': true}))
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw GogemApiException(res.statusCode, res.body);
+    }
+    return _pointDe(jsonDecode(utf8.decode(res.bodyBytes)));
   }
 
   /// GET /pagamentos/status/:orderId — status consolidado (Point ou PIX) por

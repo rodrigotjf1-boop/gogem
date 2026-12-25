@@ -185,6 +185,14 @@ void main() {
 
       expect(find.text('NÃO FOI POSSÍVEL REGISTRAR O PEDIDO'), findsOneWidget);
       expect(find.byKey(const ValueKey('estorno-feito')), findsOneWidget);
+      // O cliente leva no papel quanto pagou e o que acontece com o dinheiro: a tela some.
+      final papel = lerPapel(cena.papel.tudoEscrito);
+      expect([for (final l in papel) if (l.inverso) l.texto.trim()],
+          ['PEDIDO NÃO CONCLUÍDO']);
+      final escrito = papel.map((l) => l.texto).join(' ');
+      expect(escrito, contains('R\$ 7,00'));
+      expect(escrito, contains('ESTORNADO'));
+      expect(escrito, isNot(contains('SENHA')));
       final corpo = cena.corpos['POST /api/pagamentos/estorno']!;
       expect(corpo['etapa'], 'recusada');
       expect(corpo['motivo'], contains('Código(s) PDV não encontrado(s)'));

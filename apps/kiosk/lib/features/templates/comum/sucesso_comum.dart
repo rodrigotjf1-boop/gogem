@@ -5,6 +5,14 @@ import '../escala.dart';
 import '../movimento.dart';
 import '../template_tokens.dart';
 
+/// O destaque do pedido em dinheiro, igual ao do papel. Diz a CONSEQUÊNCIA: sem pagar, a cozinha
+/// não recebe o pedido — "para retirar" fazia o cliente esperar ficar pronto para então pagar.
+const textoPagueNoCaixa = 'PAGUE NO CAIXA PARA SER PRODUZIDO';
+
+/// A loja não respondeu a tempo: o número da tela é o do totem, e o balcão vai chamar outro.
+const textoSenhaProvisoria =
+    'senha provisória — o painel não chama este número: mostre no balcão';
+
 /// A senha "conta" de 000 até o valor em ~1 s. Sem animação — ou senha que não é número
 /// (ex.: com letra de série) — mostra direto.
 class ContagemSenha extends StatefulWidget {

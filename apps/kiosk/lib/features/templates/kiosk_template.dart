@@ -249,11 +249,21 @@ class SucessoProps {
     this.dinheiro = false,
     this.segundos = 0,
     this.fiscal = true,
+    this.provisoria = false,
     this.mov = Movimento.parado,
   });
 
   final String senha;
   final bool impresso;
+
+  /// `true` = a loja não respondeu a tempo: [senha] é a do totem, e o balcão vai chamar outra.
+  final bool provisoria;
+
+  String get rotuloDaSenha => provisoria ? 'Senha provisória' : 'Sua senha';
+
+  String get fraseDaSenha => provisoria
+      ? 'Mostre este número no balcão'
+      : 'Vamos chamar sua senha no painel';
 
   /// 0..1 — progresso da entrada/impressão (o mesmo que a GoGen recebe).
   final double entrada;

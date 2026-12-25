@@ -10,12 +10,30 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { RegemConfigResolver } from '../integracoes/regem/regem-config.resolver';
+import {
+  ConferenciaRegistro,
+  type Conferencia,
+  type DepoisDaRecusa,
+  type MeioDaCobranca,
+} from './conferencia-registro.service';
+import {
+  PspRecusouError,
+  PspSemRespostaError,
+  situacaoDoEstorno,
+  type PspGateway,
+  type SituacaoDoEstorno,
+} from './psp/psp-gateway';
 import { PspResolver } from './psp/psp-resolver';
 
 /** Detalhe do estorno (para o Regem imprimir a comanda / o admin exibir). */
 export interface EstornoResultado {
-  /** true = estorno eletrônico solicitado ao MP; false = dinheiro/já cancelado/falhou. */
+  /**
+   * true = o dinheiro volta pelo Mercado Pago (pedido aceito, ou o GoGeM repete o pedido sozinho
+   * até sair); false = dinheiro, sem pagamento eletrônico, ou RECUSADO — aí o balcão devolve.
+   */
   feito: boolean;
+  /** Em que pé está: `processando` = aceito ou sendo repetido; `negado` = o Mercado Pago recusou. */
+  situacao?: SituacaoDoEstorno;
   /** credito | debito | voucher | pix | dinheiro | desconhecido. */
   meio: string;
   valorCentavos: number;
@@ -91,6 +109,36 @@ interface PagamentoDoPedido {
   criadoEm: Date;
 }
 
+/** O pagamento que pode voltar ao cliente: já aprovado (ou já devolvido) no Mercado Pago. */
+interface AlvoDoEstorno {
+  tabela: MeioDaCobranca;
+  id: string;
+  paymentId: string;
+  status: string;
+  /** credito | debito | voucher | pix. */
+  meio: string;
+  valorCentavos: number;
+  /** QR de teste (sandbox): não há dinheiro nem o que acompanhar. */
+  bancada: boolean;
+}
+
+/** Como o Mercado Pago recebeu o pedido de estorno. */
+type TentativaDeEstorno =
+  | { como: 'aceito'; refundId: string; situacao: SituacaoDoEstorno }
+  | { como: 'sem_resposta'; motivo: string }
+  | { como: 'recusado'; motivo: string };
+
+/** Como terminou um pedido de estorno da rotina (`sem_resposta` = ela repete com a mesma chave). */
+export type EstornoDaRotina = 'aceito' | 'sem_resposta' | DepoisDaRecusa;
+
+/** O que a rotina encontrou ao tomar um pagamento sem venda para devolver. */
+export type TomadaParaDevolver = 'tomado' | 'vendido' | 'em_andamento';
+
+/** "R$ 103,00" para os avisos (o valor sai do inteiro em centavos). */
+export function emReais(centavos: number): string {
+  return `R$ ${Math.floor(centavos / 100)},${String(centavos % 100).padStart(2, '0')}`;
+}
+
 /**
  * Cancelamento de pedido do totem COM estorno eletrônico (só TOTAL).
  *
@@ -105,6 +153,9 @@ interface PagamentoDoPedido {
  * GoGeM detém o token). Dinheiro (retirada a receber) → só marca cancelado (a
  * devolução é em espécie no balcão). Idempotente: pedido já cancelado não
  * re-estorna. O `X-Idempotency-Key` do refund evita estorno duplicado no MP.
+ *
+ * "Pedido" não é "devolvido": todo estorno entra na conferência, que consulta o Mercado Pago até
+ * confirmar que o dinheiro voltou — e repete sozinha o pedido que ficou sem resposta.
  */
 @Injectable()
 export class CancelamentoService {
@@ -115,6 +166,7 @@ export class CancelamentoService {
     private readonly psp: PspResolver,
     private readonly auditoria: AuditoriaService,
     private readonly regem: RegemConfigResolver,
+    private readonly conferencia: ConferenciaRegistro,
   ) {}
 
   /** Cancela por id do Pedido (sem regra de integração — ver `cancelarPeloPainel`). */
@@ -379,94 +431,333 @@ export class CancelamentoService {
     return { status: 'cancelado', pedidoId: pedido.id, estorno };
   }
 
-  /** Estorna o pagamento eletrônico aprovado (cartão Point ou PIX). Só total. */
+  // ─── O estorno ─────────────────────────────────────────────────────────────
+
+  /**
+   * Estorna o pagamento eletrônico aprovado (cartão Point ou PIX), só total, a pedido de uma pessoa
+   * ou do totem. A resposta decide quem devolve:
+   *  - aceito, ou SEM RESPOSTA → `feito: true`: volta pelo Mercado Pago (a rotina repete com a mesma
+   *    chave até ele responder). Mandar o balcão devolver aqui pagaria duas vezes quando o pedido,
+   *    na verdade, tinha chegado lá;
+   *  - RECUSADO → `feito: false`: quem devolve é o balcão, e a rotina não tenta mais.
+   */
   private async estornar(
-    idempotencyKey: string,
+    orderId: string,
     totalCentavos: number,
   ): Promise<EstornoResultado> {
-    // Cartão (Point) aprovado?
-    const point = await this.prisma.pointPayment.findFirst({
-      where: { orderId: idempotencyKey },
-    });
+    const alvo = await this.alvoDoEstorno(orderId);
+    if (!alvo) {
+      // Dinheiro / sem pagamento eletrônico aprovado.
+      return {
+        feito: false,
+        meio: 'dinheiro',
+        valorCentavos: totalCentavos,
+        mensagem:
+          'Sem pagamento eletrônico a estornar (dinheiro/retirada — devolver no balcão).',
+      };
+    }
     // Já estornado (pelo totem, pelo admin ou pelo Regem): é SUCESSO, não "sem pagamento
     // eletrônico" — antes, pedir de novo dizia ao operador para devolver no balcão um
     // dinheiro que já tinha voltado para o cartão.
-    if (point?.status === 'refunded') {
-      return jaEstornado(point.tipo ?? 'credito', point.amountCents);
-    }
-    if (point?.status === 'approved' && point.paymentId) {
-      const est = await this.chamarRefund(
-        point.paymentId,
-        idempotencyKey,
-        point.tipo ?? 'credito',
-        point.amountCents,
-      );
-      if (est.feito) {
-        await this.prisma.pointPayment.update({
-          where: { id: point.id },
-          data: { status: 'refunded' },
-        });
-      }
-      return est;
+    if (alvo.status === 'refunded') {
+      return jaEstornado(alvo.meio, alvo.valorCentavos);
     }
 
-    // PIX aprovado?
-    const pix = await this.prisma.pixCharge.findFirst({
-      where: { orderId: idempotencyKey },
-    });
-    if (pix?.status === 'refunded') return jaEstornado('pix', pix.amountCents);
-    if (pix?.status === 'approved' && pix.pspRef) {
-      const est = await this.chamarRefund(
-        pix.pspRef,
-        idempotencyKey,
-        'pix',
-        pix.amountCents,
-      );
-      if (est.feito) {
-        await this.prisma.pixCharge.update({
-          where: { id: pix.id },
-          data: { status: 'refunded' },
-        });
-      }
-      return est;
-    }
-
-    // Dinheiro / sem pagamento eletrônico aprovado.
-    return {
-      feito: false,
-      meio: 'dinheiro',
-      valorCentavos: totalCentavos,
-      mensagem:
-        'Sem pagamento eletrônico a estornar (dinheiro/retirada — devolver no balcão).',
-    };
-  }
-
-  private async chamarRefund(
-    paymentId: string,
-    idempotencyKey: string,
-    meio: string,
-    valorCentavos: number,
-  ): Promise<EstornoResultado> {
-    try {
-      const gw = await this.psp.resolver();
-      const r = await gw.reembolsar(paymentId, `refund_${idempotencyKey}`);
+    const base = { meio: alvo.meio, valorCentavos: alvo.valorCentavos };
+    const t = await this.tentarRefund(alvo, `refund_${orderId}`);
+    if (t.como === 'aceito') {
+      await this.anotarAceito(orderId, alvo, t.refundId);
       return {
         feito: true,
-        meio,
-        valorCentavos,
-        refundId: r.refundId,
+        situacao: t.situacao,
+        ...base,
+        refundId: t.refundId,
         mensagem:
           'Estorno solicitado ao Mercado Pago (cai na fatura/conta em alguns dias).',
       };
-    } catch (err) {
-      const m = err instanceof Error ? err.message : String(err);
-      this.logger.warn(`Estorno falhou (payment ${paymentId}): ${m}`);
+    }
+    if (t.como === 'sem_resposta') {
+      // Sem a marca gravada ninguém repetiria: aqui o erro do banco sobe (quem pediu tenta de novo).
+      await this.conferencia.estornoPedido({
+        orderId,
+        meio: alvo.tabela,
+        amountCents: alvo.valorCentavos,
+        aceito: false,
+      });
       return {
-        feito: false,
-        meio,
-        valorCentavos,
-        mensagem: `Cancelado, mas o estorno eletrônico falhou: ${m}`,
+        feito: true,
+        situacao: 'processando',
+        ...base,
+        mensagem:
+          'O Mercado Pago não respondeu agora — o GoGeM repete o pedido do estorno sozinho até sair.',
       };
     }
+    await this.conferencia.estornoComOBalcao(orderId);
+    await this.conferencia.alertar({
+      orderId,
+      mensagem: `O Mercado Pago recusou o estorno de ${emReais(alvo.valorCentavos)} — devolver no balcão`,
+      detalhe: { motivo: t.motivo },
+    });
+    return {
+      feito: false,
+      situacao: 'negado',
+      ...base,
+      mensagem: `Cancelado, mas o estorno eletrônico falhou: ${t.motivo}`,
+    };
+  }
+
+  /**
+   * O pagamento aprovado (ou já devolvido) deste pedido. Um pedido do totem tem no máximo um. O
+   * `paymentId` pode faltar (a maquininha disse "finalizada" sem ele): ainda é cartão pago, e não
+   * "dinheiro, devolva no balcão" — a rotina busca o número e pede o estorno.
+   */
+  private async alvoDoEstorno(orderId: string): Promise<AlvoDoEstorno | null> {
+    const point = await this.prisma.pointPayment.findFirst({
+      where: { orderId },
+    });
+    if (point && ['approved', 'refunded'].includes(point.status)) {
+      return {
+        tabela: 'point',
+        id: point.id,
+        paymentId: point.paymentId ?? '',
+        status: point.status,
+        meio: point.tipo ?? 'credito',
+        valorCentavos: point.amountCents,
+        bancada: false,
+      };
+    }
+    const pix = await this.prisma.pixCharge.findFirst({ where: { orderId } });
+    if (pix && ['approved', 'refunded'].includes(pix.status)) {
+      return {
+        tabela: 'pix',
+        id: pix.id,
+        paymentId: pix.pspRef ?? '',
+        status: pix.status,
+        meio: 'pix',
+        valorCentavos: pix.amountCents,
+        bancada: pix.psp === 'sandbox',
+      };
+    }
+    return null;
+  }
+
+  private async tentarRefund(
+    alvo: AlvoDoEstorno,
+    chave: string,
+  ): Promise<TentativaDeEstorno> {
+    if (!alvo.paymentId) {
+      return {
+        como: 'sem_resposta',
+        motivo: 'o Mercado Pago ainda não informou o número do pagamento',
+      };
+    }
+    try {
+      const gw = await this.gatewayDo(alvo);
+      const r = await gw.reembolsar(alvo.paymentId, chave);
+      const situacao = situacaoDoEstorno(r.status);
+      return situacao === 'negado'
+        ? {
+            como: 'recusado',
+            motivo: `o Mercado Pago negou o estorno (${r.status})`,
+          }
+        : { como: 'aceito', refundId: r.refundId, situacao };
+    } catch (err) {
+      const motivo = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Estorno não saiu (payment ${alvo.paymentId}): ${motivo}`,
+      );
+      if (!(err instanceof PspRecusouError)) {
+        return { como: 'sem_resposta', motivo };
+      }
+      // Recusou — mas pode ser porque o dinheiro JÁ voltou (estorno feito no app do Mercado Pago).
+      return (await this.situacaoNoMercadoPago(alvo, null)) === 'feito'
+        ? { como: 'aceito', refundId: '', situacao: 'feito' }
+        : { como: 'recusado', motivo };
+    }
+  }
+
+  /**
+   * O gateway que responde por este pagamento. Com a conta do Mercado Pago desligada, o resolvedor
+   * cai no sandbox, que "aprova" qualquer estorno: o GoGeM diria que devolveu um dinheiro que não
+   * saiu do lugar.
+   */
+  private async gatewayDo(alvo: AlvoDoEstorno): Promise<PspGateway> {
+    const gw = await this.psp.resolver();
+    if (gw.nome === 'sandbox' && !alvo.bancada) {
+      throw new PspSemRespostaError(
+        'A conta do Mercado Pago deste pagamento não está ligada agora.',
+      );
+    }
+    return gw;
+  }
+
+  /** O dinheiro voltou de verdade? `null` = não deu para saber agora. */
+  private async situacaoNoMercadoPago(
+    alvo: AlvoDoEstorno,
+    refundId: string | null,
+  ): Promise<SituacaoDoEstorno | null> {
+    if (!alvo.paymentId) return null;
+    try {
+      const gw = await this.gatewayDo(alvo);
+      return await gw.consultarEstorno(alvo.paymentId, refundId);
+    } catch {
+      return null;
+    }
+  }
+
+  private async marcarPagamento(
+    alvo: AlvoDoEstorno,
+    status: 'refunded' | 'approved',
+  ): Promise<void> {
+    const args = { where: { id: alvo.id }, data: { status } };
+    if (alvo.tabela === 'point') await this.prisma.pointPayment.update(args);
+    else await this.prisma.pixCharge.update(args);
+  }
+
+  /** O Mercado Pago aceitou: o pagamento fica "devolvido" e a conferência confirma depois. */
+  private async anotarAceito(
+    orderId: string,
+    alvo: AlvoDoEstorno,
+    refundId: string,
+  ): Promise<void> {
+    await this.marcarPagamento(alvo, 'refunded');
+    if (alvo.bancada) return;
+    try {
+      await this.conferencia.estornoPedido({
+        orderId,
+        meio: alvo.tabela,
+        amountCents: alvo.valorCentavos,
+        aceito: true,
+        refundId,
+      });
+    } catch (e) {
+      // O dinheiro já está voltando: perder só o acompanhamento não pode virar erro para quem pediu.
+      this.logger.error(
+        `Estorno do pedido ${orderId} aceito, sem acompanhamento: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+
+  // ─── Para a rotina da conferência ──────────────────────────────────────────
+
+  /**
+   * Pagamento sem venda: o pedido passa a "cancelado" ANTES de o dinheiro voltar — é o que impede a
+   * venda atrasada de entrar no Regem depois da devolução. Gravação condicional: se a venda chegou
+   * (ou está chegando) agora, vale a venda.
+   */
+  async tomarParaDevolver(
+    orderId: string,
+    motivo: string,
+    dispositivoId: string | null,
+  ): Promise<TomadaParaDevolver> {
+    for (let volta = 0; volta < 3; volta++) {
+      const pedido = await this.prisma.pedido.findFirst({
+        where: { idempotencyKey: orderId },
+        select: { id: true, status: true },
+      });
+      if (!pedido) {
+        const pagamento = await this.pagamentoDe(orderId);
+        if (!pagamento) return 'tomado';
+        // Se a venda nascer neste instante, a chave única barra este registro: a volta seguinte lê o
+        // que ficou.
+        const criado = await this.registrarCancelado(
+          orderId,
+          motivo,
+          pagamento,
+          { dispositivoId },
+        );
+        await this.auditarTomada(criado?.id ?? orderId, orderId, motivo);
+        continue;
+      }
+      if (pedido.status === 'cancelado') return 'tomado';
+      if (pedido.status === 'enviado') return 'vendido';
+      if (pedido.status !== 'falha') return 'em_andamento';
+      const r = await this.prisma.pedido.updateMany({
+        where: { id: pedido.id, status: 'falha' },
+        data: {
+          status: 'cancelado',
+          canceladoEm: new Date(),
+          canceladoMotivo: motivo,
+        },
+      });
+      if (r.count > 0) {
+        await this.auditarTomada(pedido.id, orderId, motivo);
+        return 'tomado';
+      }
+    }
+    return 'em_andamento';
+  }
+
+  private auditarTomada(
+    pedidoId: string,
+    orderId: string,
+    motivo: string,
+  ): Promise<void> {
+    return this.auditoria.registrar({
+      acao: 'pedido.cancelar',
+      recurso: 'pedido',
+      recursoId: pedidoId,
+      detalhe: { motivo, origem: 'conferencia', orderId },
+    });
+  }
+
+  /**
+   * O estorno que a ROTINA pede (ninguém está esperando a resposta). Recusado, tenta de novo mais
+   * tarde com outra chave — a causa comum é falta de saldo na conta do Mercado Pago — e, esgotadas
+   * as tentativas, fica com uma pessoa.
+   */
+  async estornarPelaRotina(c: Conferencia): Promise<EstornoDaRotina> {
+    const alvo = await this.alvoDoEstorno(c.orderId);
+    if (!alvo) {
+      // Não está (mais) como aprovado aqui: a próxima consulta diz o que houve.
+      await this.conferencia.repetirEstorno(c);
+      return 'sem_resposta';
+    }
+    if (alvo.status === 'refunded') {
+      await this.anotarAceito(c.orderId, alvo, c.estornoId ?? '');
+      return 'aceito';
+    }
+    const n = c.estornoTentativas;
+    const t = await this.tentarRefund(
+      alvo,
+      `refund_${c.orderId}${n > 0 ? `_${n + 1}` : ''}`,
+    );
+    if (t.como === 'aceito') {
+      await this.anotarAceito(c.orderId, alvo, t.refundId);
+      await this.auditoria.registrar({
+        acao: 'pedido.estornar',
+        recurso: 'pagamento',
+        recursoId: c.orderId,
+        detalhe: {
+          origem: 'conferencia',
+          motivo: c.desistiuMotivo,
+          valorCentavos: alvo.valorCentavos,
+          refundId: t.refundId,
+        },
+      });
+      return 'aceito';
+    }
+    if (t.como === 'sem_resposta') {
+      await this.conferencia.repetirEstorno(c);
+      return 'sem_resposta';
+    }
+    return this.conferencia.estornoRecusado(c, {
+      mensagem: `O Mercado Pago recusou o estorno automático de ${emReais(alvo.valorCentavos)}`,
+      motivo: t.motivo,
+    });
+  }
+
+  /**
+   * O estorno aceito já voltou ao cliente? `null` = sem resposta agora. Negado depois de aceito (PIX
+   * em processamento), o pagamento volta a "aprovado": o dinheiro continua na loja.
+   */
+  async conferirEstorno(c: Conferencia): Promise<SituacaoDoEstorno | null> {
+    const alvo = await this.alvoDoEstorno(c.orderId);
+    if (!alvo) return null;
+    const s = await this.situacaoNoMercadoPago(alvo, c.estornoId);
+    if (s === 'negado' && alvo.status === 'refunded') {
+      await this.marcarPagamento(alvo, 'approved');
+    }
+    return s;
   }
 }

@@ -1,5 +1,4 @@
 import {
-  ConflictException,
   Injectable,
   Logger,
   ServiceUnavailableException,
@@ -7,18 +6,25 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RegemInboundService } from '../integracoes/regem/regem-inbound.service';
 import {
   RegemErroNfce,
   RegemNfce,
   RegemRecusouError,
   RegemSalesClient,
+  senhaComSerie,
   type RegemVendaExternaResposta,
 } from '../integracoes/regem/regem-sales.client';
 import {
   CancelamentoService,
   type EstornoResultado,
 } from '../pagamentos/cancelamento.service';
-import { VendaTotemDto, VendaFalhaTotemDto } from './dto/venda-totem.dto';
+import { ConferenciaRegistro } from '../pagamentos/conferencia-registro.service';
+import {
+  ConferirVendaDto,
+  VendaFalhaTotemDto,
+  VendaTotemDto,
+} from './dto/venda-totem.dto';
 
 /** Plataforma reportada ao Regem (origem da venda). */
 const PLATAFORMA = 'GoGeM Totem';
@@ -44,7 +50,11 @@ export interface DeviceCtxInfo {
 /** Resultado devolvido ao totem. */
 export interface VendaTotemResultado {
   comandaId: string;
-  senha?: number | null;
+  /**
+   * A senha que o cliente leva no papel e na tela, já com a série ("T-5"): o número sozinho se
+   * repete com o do balcão no mesmo dia. Só o número quando o Regem não informa a série.
+   */
+  senha?: number | string | null;
   total?: number | null;
   /**
    * Resultado fiscal (contrato do Regem #574): `null` = não se espera nota; `autorizada` ou
@@ -57,6 +67,41 @@ export interface VendaTotemResultado {
   cancelado?: boolean;
   /** O estorno feito agora (nota não emitida) — o totem mostra ao cliente. */
   estorno?: EstornoResultado;
+}
+
+/** A resposta da conferência feita antes de cobrar. */
+export interface ConferenciaDaVenda {
+  /** false = NÃO cobre: a venda seria recusada depois de o cliente pagar. */
+  confere: boolean;
+  /** O texto para o cliente (só quando não confere). */
+  motivo: string | null;
+  /** O impedimento é passageiro (o Regem está fora do ar): vale conferir de novo em segundos. */
+  tentarDeNovo?: boolean;
+}
+
+const MSG_SEM_RESPOSTA =
+  'O sistema da loja está sem resposta agora. Espere um minuto e tente de novo, ou peça no balcão — nada foi cobrado.';
+
+/** De quanto em quanto a DMS é avisada de que o totem está sem cobrar (ele pergunta a cada 3 s). */
+const AVISAR_SEM_RESPOSTA_MS = 5 * 60_000;
+/** Quanto a conferência espera o cardápio novo: o cliente está na frente do totem. */
+const ESPERAR_CARDAPIO_MS = 8_000;
+/** Recusas seguidas valem uma busca só do cardápio. */
+const REPETIR_CARDAPIO_MS = 30_000;
+
+/**
+ * O que o cliente lê quando a venda não passaria. O texto do Regem fala em código e em centavos: fica
+ * para a DMS.
+ */
+function motivoParaOCliente(codigo: string | null): string {
+  switch (codigo) {
+    case 'TOTAL_DIFERENTE_DO_COBRADO':
+      return 'O preço de um item mudou agora. Refaça o pedido, por favor — nada foi cobrado.';
+    case 'CODIGO_NAO_ENCONTRADO':
+      return 'Um item do pedido saiu do cardápio agora. Refaça o pedido, por favor — nada foi cobrado.';
+    default:
+      return 'Este pedido não pode ser concluído no totem agora. Chame um atendente — nada foi cobrado.';
+  }
 }
 
 /**
@@ -114,11 +159,16 @@ function erroParaTotem(err: unknown): Error {
 @Injectable()
 export class VendasService {
   private readonly logger = new Logger(VendasService.name);
+  /** Por empresa: a última vez que se avisou "sem resposta", e a busca do cardápio em curso. */
+  private readonly avisadoSemResposta = new Map<string, number>();
+  private readonly buscasDoCardapio = new Map<string, Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly regem: RegemSalesClient,
     private readonly cancelamento: CancelamentoService,
+    private readonly conferencia: ConferenciaRegistro,
+    private readonly inbound: RegemInboundService,
   ) {}
 
   async registrarVendaTotem(
@@ -160,8 +210,10 @@ export class VendasService {
 
     let pedido: { id: string };
     if (existente) {
-      pedido = await this.prisma.pedido.update({
-        where: { id: existente.id },
+      // Reabre SÓ o que não foi resolvido no meio-tempo: a conferência pode ter acabado de devolver
+      // o dinheiro (pedido cancelado) — vendê-lo agora daria a comida e o valor de volta.
+      const reaberto = await this.prisma.pedido.updateMany({
+        where: { id: existente.id, status: { in: ['falha', 'pendente'] } },
         data: {
           status: 'pendente',
           erro: null,
@@ -176,6 +228,13 @@ export class VendasService {
           senhaLocal: dto.senhaLocal ?? null,
         },
       });
+      if (reaberto.count === 0) {
+        const agora = await this.prisma.pedido.findFirst({
+          where: { id: existente.id },
+        });
+        return respostaGuardada(agora ?? existente);
+      }
+      pedido = { id: existente.id };
     } else {
       const data = {
         idempotencyKey: dto.idempotencyKey,
@@ -224,6 +283,7 @@ export class VendasService {
           formaPagamentoId: p.formaPagamentoId,
         })),
         cpf: dto.cpf,
+        cliente: dto.cliente,
         taxaServicoPct: dto.taxaServicoPct,
         plataforma: PLATAFORMA,
         consumo: dto.consumo ?? 'local',
@@ -232,13 +292,21 @@ export class VendasService {
       });
     } catch (err) {
       const motivo = err instanceof Error ? err.message : String(err);
-      await this.prisma.pedido.update({
-        where: { id: pedido.id },
-        data: { status: 'falha', erro: motivo },
-      });
+      await this.gravarFalha(pedido.id, motivo);
       this.logger.warn(
         `Venda ${dto.idempotencyKey} falhou no Regem: ${motivo}`,
       );
+      if (err instanceof RegemRecusouError) {
+        // Não há venda, e não vai haver: o dinheiro volta. O totem pede o estorno já em seguida; se
+        // ele não conseguir (apagou, sem rede), a rotina pede depois de um minuto.
+        await this.marcar(() =>
+          this.conferencia.desistir(
+            dto.idempotencyKey,
+            `O sistema da loja recusou a venda: ${err.motivo}`,
+            { mesmoAvisado: true, conferirEmMs: 60_000 },
+          ),
+        );
+      }
       throw erroParaTotem(err);
     }
 
@@ -271,20 +339,131 @@ export class VendasService {
       );
       return {
         comandaId: resposta.comandaId,
-        senha: resposta.senha,
+        senha: senhaComSerie(resposta.senha, resposta.senhaPrefixo),
         total: resposta.total,
         nfce: resposta.nfce,
         cancelado: true,
         estorno: r.estorno,
       };
     }
+    await this.marcar(() => this.conferencia.vendida(dto.idempotencyKey));
 
     return {
       comandaId: resposta.comandaId,
-      senha: resposta.senha,
+      senha: senhaComSerie(resposta.senha, resposta.senhaPrefixo),
       total: resposta.total,
       nfce: resposta.nfce ?? null,
     };
+  }
+
+  /**
+   * Antes de cobrar: a venda passaria no Regem? Não cobra o que ele recusaria, nem enquanto ele não
+   * recebe pedidos — o cliente pagaria e a cozinha não saberia. Sem como conferir, a venda segue.
+   */
+  async conferirVendaTotem(
+    ctx: DeviceCtxInfo,
+    dto: ConferirVendaDto,
+  ): Promise<ConferenciaDaVenda> {
+    const r = await this.regem.conferirVenda({
+      itens: dto.itens,
+      totalCentavos: dto.totalCentavos,
+      taxaServicoPct: dto.taxaServicoPct,
+    });
+    if (r.situacao === 'indisponivel') {
+      await this.avisarSemResposta(ctx, r.mensagem);
+      return { confere: false, motivo: MSG_SEM_RESPOSTA, tentarDeNovo: true };
+    }
+    if (r.situacao !== 'nao_confere') return { confere: true, motivo: null };
+    // O cardápio do totem está diferente do cadastro do Regem: a DMS precisa saber, a cada vez.
+    await this.conferencia.alertar({
+      orderId: 'antes de cobrar',
+      dispositivoId: ctx.deviceId,
+      nivel: 'aviso',
+      mensagem: `Venda barrada antes de cobrar: ${r.mensagem ?? r.codigo ?? 'o Regem não aceitaria'}`,
+      detalhe: {
+        codigo: r.codigo,
+        totalCentavos: dto.totalCentavos,
+        itens: dto.itens.map((i) => `${i.quantidade}x ${i.codigoPdv}`),
+      },
+    });
+    await this.buscarCardapioNovo(ctx.tenantId);
+    return { confere: false, motivo: motivoParaOCliente(r.codigo) };
+  }
+
+  private async avisarSemResposta(
+    ctx: DeviceCtxInfo,
+    mensagem: string,
+  ): Promise<void> {
+    const agora = Date.now();
+    const ultima = this.avisadoSemResposta.get(ctx.tenantId) ?? 0;
+    if (agora - ultima < AVISAR_SEM_RESPOSTA_MS) return;
+    this.avisadoSemResposta.set(ctx.tenantId, agora);
+    await this.conferencia.alertar({
+      orderId: 'antes de cobrar',
+      dispositivoId: ctx.deviceId,
+      nivel: 'aviso',
+      mensagem: `O totem não cobrou: o Regem não receberia o pedido agora. ${mensagem}`,
+    });
+  }
+
+  /**
+   * Traz a mudança do Regem agora, sem esperar a volta de 5 min: senão o cliente refaria o pedido com
+   * o mesmo preço velho. Nunca lança, e não segura o totem além do prazo (a busca segue sozinha).
+   */
+  private async buscarCardapioNovo(tenantId: string): Promise<void> {
+    let busca = this.buscasDoCardapio.get(tenantId);
+    if (!busca) {
+      busca = this.inbound
+        .atualizarCardapio(tenantId)
+        .then(
+          () => undefined,
+          (e: unknown) =>
+            this.logger.warn(
+              `Cardápio não atualizado depois da recusa: ${e instanceof Error ? e.message : String(e)}`,
+            ),
+        )
+        .finally(() => {
+          setTimeout(
+            () => this.buscasDoCardapio.delete(tenantId),
+            REPETIR_CARDAPIO_MS,
+          ).unref();
+        });
+      this.buscasDoCardapio.set(tenantId, busca);
+    }
+    let prazo: NodeJS.Timeout | undefined;
+    await Promise.race([
+      busca,
+      new Promise<void>((ok) => {
+        prazo = setTimeout(ok, ESPERAR_CARDAPIO_MS);
+      }),
+    ]);
+    clearTimeout(prazo);
+  }
+
+  /**
+   * A falha só vale para o pedido que ainda está em andamento. O totem reenvia o que não respondeu
+   * em 45 s, e as duas chamadas correm juntas: a que falhou não pode rebaixar o pedido que a outra
+   * já concluiu no Regem.
+   */
+  private async gravarFalha(pedidoId: string, motivo: string): Promise<void> {
+    await this.prisma.pedido.updateMany({
+      where: { id: pedidoId, status: 'pendente' },
+      data: { status: 'falha', erro: motivo },
+    });
+  }
+
+  /**
+   * Marca na conferência sem poder derrubar a resposta ao totem: a rotina relê o pedido e chega ao
+   * mesmo lugar sozinha.
+   */
+  private async marcar(fn: () => Promise<unknown>): Promise<void> {
+    try {
+      await fn();
+    } catch (e) {
+      this.logger.warn(
+        `Conferência do pagamento não marcada: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
 
   /**
@@ -307,6 +486,7 @@ export class VendasService {
         senhaPlataforma:
           dto.senhaLocal != null ? String(dto.senhaLocal) : undefined,
         totalCentavos,
+        consumo: dto.consumo ?? 'local',
       });
       await this.prisma.pedido.update({
         where: { id: pedidoId },
@@ -320,15 +500,15 @@ export class VendasService {
       });
       return {
         comandaId: resp.comandaId ?? '',
-        senha: resp.senha ?? dto.senhaLocal ?? null,
+        senha:
+          senhaComSerie(resp.senha, resp.senhaPrefixo) ??
+          dto.senhaLocal ??
+          null,
         total: resp.total,
       };
     } catch (err) {
       const motivo = err instanceof Error ? err.message : String(err);
-      await this.prisma.pedido.update({
-        where: { id: pedidoId },
-        data: { status: 'falha', erro: motivo },
-      });
+      await this.gravarFalha(pedidoId, motivo);
       this.logger.warn(
         `Dinheiro ${dto.idempotencyKey} — relay /delivery/totem-dinheiro falhou: ${motivo}`,
       );
@@ -354,14 +534,24 @@ export class VendasService {
     const itens = dto.itens as unknown as Prisma.InputJsonValue;
     const pagamentos = dto.pagamentos as unknown as Prisma.InputJsonValue;
 
+    // 0. O totem disse que não vai concluir: se este pagamento tiver entrado (ou entrar), volta.
+    //    Vale mesmo com o "aprovado" já avisado — quem o recebeu é que está dizendo que não vendeu.
+    await this.marcar(() =>
+      this.conferencia.desistir(dto.idempotencyKey, dto.motivo, {
+        mesmoAvisado: true,
+      }),
+    );
+
     // 1. Espelho local: grava/atualiza o Pedido como 'falha' + motivo. Nunca
     //    sobrescreve um pedido já 'enviado' (uma falha anterior à retentativa
-    //    bem-sucedida não deve apagar a venda). Idempotente por idempotencyKey.
+    //    bem-sucedida não deve apagar a venda), um 'pendente' (a venda está sendo
+    //    enviada agora: rebaixado, a rotina devolveria o dinheiro dela) nem um
+    //    'cancelado' (o dinheiro já está voltando). Idempotente por idempotencyKey.
     try {
       const existente = await this.prisma.pedido.findFirst({
         where: { idempotencyKey: dto.idempotencyKey },
       });
-      if (!existente || existente.status !== 'enviado') {
+      if (!existente || existente.status === 'falha') {
         const data = {
           status: 'falha',
           erro: dto.motivo,
@@ -375,8 +565,8 @@ export class VendasService {
           senhaLocal: dto.senhaLocal ?? null,
         };
         if (existente) {
-          await this.prisma.pedido.update({
-            where: { id: existente.id },
+          await this.prisma.pedido.updateMany({
+            where: { id: existente.id, status: 'falha' },
             data,
           });
         } else {
@@ -439,9 +629,10 @@ export class VendasService {
 }
 
 /**
- * A resposta guardada da primeira vez (idempotência). Pedido cancelado sem resposta do Regem
- * (cancelado pelo painel antes de chegar lá) não tem o que devolver: 409, que a fila do totem
- * já entende como "este pedido está resolvido, pare de reenviar".
+ * A resposta guardada da primeira vez (idempotência). Pedido cancelado sem resposta do Regem (o
+ * dinheiro voltou antes de a venda chegar lá) responde `cancelado: true`, e o totem diz ao cliente
+ * que não se concluiu. Era 409 — que o totem lê como "já foi processado": imprimia a senha de um
+ * pedido que não existia.
  */
 function respostaGuardada(p: {
   status: string;
@@ -451,12 +642,9 @@ function respostaGuardada(p: {
 }): VendaTotemResultado {
   const r = (p.regemResposta ?? null) as RegemVendaExternaResposta | null;
   const cancelado = p.status === 'cancelado';
-  if (cancelado && !r) {
-    throw new ConflictException('Pedido cancelado — não é reenviado ao Regem.');
-  }
   return {
     comandaId: p.regemComandaId ?? r?.comandaId ?? '',
-    senha: p.regemSenha ?? r?.senha ?? null,
+    senha: senhaComSerie(p.regemSenha ?? r?.senha, r?.senhaPrefixo),
     total: r?.total ?? null,
     nfce: r?.nfce ?? null,
     idempotente: true,

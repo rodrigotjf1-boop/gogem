@@ -54,7 +54,8 @@ final router = GoRouter(
             senha: s.uri.queryParameters['senha'] ?? '---',
             impresso: s.uri.queryParameters['impresso'] != '0',
             dinheiro: s.uri.queryParameters['dinheiro'] == '1',
-            fiscal: s.uri.queryParameters['fiscal'] != '0')),
+            fiscal: s.uri.queryParameters['fiscal'] != '0',
+            provisoria: s.uri.queryParameters['provisoria'] == '1')),
     // A compra não se concluiu depois do pagamento (nota não emitida, venda recusada,
     // cupom fiscal que não imprimiu): o que houve e o que aconteceu com o dinheiro.
     GoRoute(
