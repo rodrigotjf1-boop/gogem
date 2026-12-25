@@ -52,11 +52,14 @@ export class RegemInboundService {
 
   async publicar(token: string): Promise<{ alterados: number }> {
     const tenantId = await this.tenantPorToken(token);
-    return this.publicarNoTenant(tenantId);
+    return this.atualizarCardapio(tenantId);
   }
 
-  /** Sincroniza os linkados e republica se mudou (o "Publicar no GoGeM"). */
-  private publicarNoTenant(tenantId: string): Promise<{ alterados: number }> {
+  /**
+   * Sincroniza os linkados e republica se mudou: o "Publicar no GoGeM" — e a venda que o Regem não
+   * aceitaria porque o preço mudou lá agora (`VendasService.conferirVendaTotem`).
+   */
+  atualizarCardapio(tenantId: string): Promise<{ alterados: number }> {
     return TenantContext.run({ tenantId }, async () => {
       const { alterados } = await this.imports.sincronizarLinkados();
       if (alterados > 0) await this.publicacao.publicar(null);
@@ -77,7 +80,7 @@ export class RegemInboundService {
   async tratarAviso(aviso: AvisoConferido): Promise<unknown> {
     const { tenantId, corpo } = aviso;
     if (corpo.tipo === 'catalogo.publicar')
-      return this.publicarNoTenant(tenantId);
+      return this.atualizarCardapio(tenantId);
     if (corpo.tipo !== 'pedido.cancelado') {
       throw new UnprocessableEntityException({
         code: 'tipo-desconhecido',

@@ -17,6 +17,7 @@ import type { DeviceUser } from '../auth/device-token.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
+import { CancelarPointDto } from './dto/cancelar-point.dto';
 import { CriarPointDto } from './dto/criar-point.dto';
 import { CriarTesteDto, ModoPdvDto } from './dto/teste-point.dto';
 import { PointTesteService } from './point-teste.service';
@@ -116,8 +117,10 @@ export class PointController {
   @Post(':id/cancelar')
   @UseGuards(DeviceTokenGuard)
   @HttpCode(200)
-  cancelar(@Param('id') id: string) {
-    return this.service.cancelar(id);
+  cancelar(@Param('id') id: string, @Body() dto: CancelarPointDto = {}) {
+    return this.service.cancelar(id, {
+      aceitaAprovado: dto?.aceitaAprovado === true,
+    });
   }
 
   // Público (o MP chama): assinatura conferida antes de consultar o MP (401).

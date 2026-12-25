@@ -69,18 +69,6 @@ class _VendaNaoConcluidaScreenState
         _ => 'NÃO FOI POSSÍVEL EMITIR O CUPOM FISCAL',
       };
 
-  String get _dinheiro => switch (widget.estorno) {
-        SituacaoEstorno.feito =>
-          'Seu pagamento foi ESTORNADO. O valor volta para o seu cartão ou conta '
-              'em alguns dias.',
-        SituacaoEstorno.pendente =>
-          'O estorno do seu pagamento está sendo processado. Se preferir, fale com '
-              'um atendente.',
-        SituacaoEstorno.manual =>
-          'Procure um atendente para receber o valor de volta.',
-        SituacaoEstorno.semCobranca => 'Nada foi cobrado.',
-      };
-
   @override
   Widget build(BuildContext context) {
     final ap = ref.watch(aparenciaProvider).valueOrNull ?? Aparencia.padrao;
@@ -125,7 +113,7 @@ class _VendaNaoConcluidaScreenState
                           border: Border.all(color: alerta, width: 2),
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        child: Text(_dinheiro,
+                        child: Text(textoDoEstorno(widget.estorno),
                             textAlign: TextAlign.center,
                             style: t.titleMedium?.copyWith(color: tinta)),
                       ),

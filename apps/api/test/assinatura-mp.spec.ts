@@ -8,6 +8,7 @@ import {
   manifestoDoAviso,
 } from '../src/pagamentos/psp/assinatura-mp';
 import { PspResolver } from '../src/pagamentos/psp/psp-resolver';
+import type { ConferenciaRegistro } from '../src/pagamentos/conferencia-registro.service';
 import { PagamentosService } from '../src/pagamentos/pagamentos.service';
 import { PointService } from '../src/pagamentos/point.service';
 import {
@@ -98,11 +99,12 @@ function makeBanco(configMp: Record<string, unknown> | null) {
         id: 'c1',
         tenantId: 't1',
         orderId: 'o1',
+        psp: 'mercadopago',
         pspRef: '123',
         status: 'pending',
         expiresAt: null,
       }),
-      update: vi.fn().mockResolvedValue({}),
+      update: vi.fn().mockResolvedValue({ orderId: 'o1', status: 'approved' }),
     },
     pointPayment: {
       findFirst: vi.fn().mockResolvedValue({
@@ -145,13 +147,18 @@ describe('webhook do PIX (/pagamentos/pix/webhook) confere a assinatura', () => 
   function make(configMp: Record<string, unknown> | null) {
     const prisma = makeBanco(configMp);
     const resolver = new PspResolver(prisma as unknown as PrismaService);
-    const psp = { consultar: vi.fn().mockResolvedValue('approved') };
+    const psp = {
+      nome: 'mercadopago',
+      consultar: vi.fn().mockResolvedValue('approved'),
+    };
     vi.spyOn(resolver, 'resolver').mockResolvedValue(psp as any);
+    const conferencia = { apareceuPaga: vi.fn().mockResolvedValue(undefined) };
     const service = new PagamentosService(
       prisma as unknown as PrismaService,
       resolver,
+      conferencia as unknown as ConferenciaRegistro,
     );
-    return { service, prisma, psp };
+    return { service, prisma, psp, conferencia };
   }
 
   const segredoCifrado = () =>
@@ -171,7 +178,7 @@ describe('webhook do PIX (/pagamentos/pix/webhook) confere a assinatura', () => 
   };
 
   it('assinatura certa → reconsulta o Mercado Pago como hoje', async () => {
-    const { service, psp, prisma } = make({
+    const { service, psp, prisma, conferencia } = make({
       accessToken: 'mp-de-teste',
       segredoDosAvisos: segredoCifrado(),
     });
@@ -180,6 +187,7 @@ describe('webhook do PIX (/pagamentos/pix/webhook) confere a assinatura', () => 
     });
     expect(psp.consultar).toHaveBeenCalledWith('123');
     expect(prisma.pixCharge.update).toHaveBeenCalled();
+    expect(conferencia.apareceuPaga).toHaveBeenCalledWith('o1');
   });
 
   it('assinatura errada → 401, sem consultar o Mercado Pago', async () => {
@@ -257,6 +265,9 @@ describe('webhook do Point (/pagamentos/point/webhook) confere a assinatura', ()
     const service = new PointService(
       prisma as unknown as PrismaService,
       resolver,
+      {
+        apareceuPaga: vi.fn().mockResolvedValue(undefined),
+      } as unknown as ConferenciaRegistro,
     );
     return { service, gw };
   }

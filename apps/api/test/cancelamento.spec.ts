@@ -5,7 +5,12 @@ import {
   CancelamentoService,
   PRAZO_ESTORNO_TOTEM_MS,
 } from '../src/pagamentos/cancelamento.service';
+import type { ConferenciaRegistro } from '../src/pagamentos/conferencia-registro.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import {
+  PspRecusouError,
+  PspSemRespostaError,
+} from '../src/pagamentos/psp/psp-gateway';
 import type { PspResolver } from '../src/pagamentos/psp/psp-resolver';
 import type { AuditoriaService } from '../src/auditoria/auditoria.service';
 import type { RegemConfigResolver } from '../src/integracoes/regem/regem-config.resolver';
@@ -26,20 +31,30 @@ function makeService() {
       update: vi.fn().mockResolvedValue({}),
     },
   };
-  const gw = { reembolsar: vi.fn() };
+  const gw = {
+    nome: 'mercadopago',
+    reembolsar: vi.fn(),
+    consultarEstorno: vi.fn().mockResolvedValue('processando'),
+  };
   const psp = { resolver: vi.fn().mockResolvedValue(gw) };
   const auditoria = { registrar: vi.fn() };
   // Loja SEM Regem por padrão (o resolver não acha configuração).
   const regem = {
     resolve: vi.fn().mockRejectedValue(new Error('sem integração')),
   };
+  const conferencia = {
+    estornoPedido: vi.fn().mockResolvedValue(undefined),
+    estornoComOBalcao: vi.fn().mockResolvedValue(undefined),
+    alertar: vi.fn().mockResolvedValue(undefined),
+  };
   const service = new CancelamentoService(
     prisma as unknown as PrismaService,
     psp as unknown as PspResolver,
     auditoria as unknown as AuditoriaService,
     regem as unknown as RegemConfigResolver,
+    conferencia as unknown as ConferenciaRegistro,
   );
-  return { service, prisma, psp, gw, auditoria, regem };
+  return { service, prisma, psp, gw, auditoria, regem, conferencia };
 }
 
 const PEDIDO = {
@@ -53,7 +68,7 @@ describe('CancelamentoService', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('cartão aprovado → estorna no MP (refund_<key>), marca refunded + cancelado', async () => {
-    const { service, prisma, gw } = makeService();
+    const { service, prisma, gw, conferencia } = makeService();
     prisma.pedido.findFirst.mockResolvedValue({ ...PEDIDO });
     prisma.pointPayment.findFirst.mockResolvedValue({
       id: 'pp1',
@@ -80,8 +95,17 @@ describe('CancelamentoService', () => {
     );
     expect(res.estorno).toMatchObject({
       feito: true,
+      situacao: 'feito',
       meio: 'credito',
       valorCentavos: 3000,
+      refundId: 'REF1',
+    });
+    // "Aceito" não é "voltou": fica em acompanhamento até o Mercado Pago confirmar.
+    expect(conferencia.estornoPedido).toHaveBeenCalledWith({
+      orderId: 'idem1',
+      meio: 'point',
+      amountCents: 3000,
+      aceito: true,
       refundId: 'REF1',
     });
   });
@@ -143,8 +167,8 @@ describe('CancelamentoService', () => {
     expect(res.estorno.feito).toBe(false);
   });
 
-  it('refund falha → cancela mesmo assim; estorno.feito=false; NÃO lança', async () => {
-    const { service, prisma, gw } = makeService();
+  it('refund RECUSADO → cancela mesmo assim; feito=false (o balcão devolve); NÃO lança', async () => {
+    const { service, prisma, gw, conferencia } = makeService();
     prisma.pedido.findFirst.mockResolvedValue({ ...PEDIDO });
     prisma.pointPayment.findFirst.mockResolvedValue({
       id: 'pp4',
@@ -153,15 +177,106 @@ describe('CancelamentoService', () => {
       tipo: 'debito',
       amountCents: 3000,
     });
-    gw.reembolsar.mockRejectedValue(new Error('MP 400'));
+    gw.reembolsar.mockRejectedValue(new PspRecusouError(400, 'MP 400'));
 
     const res = await service.cancelarPorId('ped1', 'x', 'admin');
 
-    expect(res.estorno.feito).toBe(false);
+    expect(res.estorno).toMatchObject({ feito: false, situacao: 'negado' });
     expect(prisma.pointPayment.update).not.toHaveBeenCalled(); // só marca refunded se feito
     expect(prisma.pedido.update.mock.calls.at(-1)?.[0].data.status).toBe(
       'cancelado',
     );
+    // Quem devolve agora é uma pessoa: a rotina não repete (seriam duas devoluções), e a DMS sabe.
+    expect(conferencia.estornoComOBalcao).toHaveBeenCalledWith('idem1');
+    expect(conferencia.estornoPedido).not.toHaveBeenCalled();
+    expect(conferencia.alertar.mock.calls[0][0].mensagem).toContain(
+      'R$ 30,00 — devolver no balcão',
+    );
+  });
+
+  // Antes isto dizia "falhou, devolva no balcão" com o pedido de estorno a caminho do cartão: o
+  // cliente recebia duas vezes — ou, sem ninguém devolver, nenhuma.
+  it('Mercado Pago SEM RESPOSTA → o dinheiro volta por ele: a rotina repete, o balcão não devolve', async () => {
+    const { service, prisma, gw, conferencia } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue({ ...PEDIDO });
+    prisma.pointPayment.findFirst.mockResolvedValue({
+      id: 'pp4',
+      status: 'approved',
+      paymentId: 'MP9',
+      tipo: 'debito',
+      amountCents: 3000,
+    });
+    gw.reembolsar.mockRejectedValue(new PspSemRespostaError('prazo'));
+
+    const res = await service.cancelarPorId('ped1', 'x', 'admin');
+
+    expect(res.estorno).toMatchObject({ feito: true, situacao: 'processando' });
+    expect(res.estorno.refundId).toBeUndefined();
+    expect(prisma.pointPayment.update).not.toHaveBeenCalled(); // ainda não voltou
+    expect(conferencia.estornoPedido).toHaveBeenCalledWith({
+      orderId: 'idem1',
+      meio: 'point',
+      amountCents: 3000,
+      aceito: false,
+    });
+    expect(conferencia.estornoComOBalcao).not.toHaveBeenCalled();
+  });
+
+  it('recusado porque o dinheiro JÁ tinha voltado (estorno pelo app do Mercado Pago) → feito=true', async () => {
+    const { service, prisma, gw, conferencia } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue({ ...PEDIDO });
+    prisma.pointPayment.findFirst.mockResolvedValue({
+      id: 'pp4',
+      status: 'approved',
+      paymentId: 'MP9',
+      tipo: 'debito',
+      amountCents: 3000,
+    });
+    gw.reembolsar.mockRejectedValue(new PspRecusouError(400, 'já estornado'));
+    gw.consultarEstorno.mockResolvedValue('feito');
+
+    const res = await service.cancelarPorId('ped1', 'x', 'admin');
+
+    expect(res.estorno).toMatchObject({ feito: true, situacao: 'feito' });
+    expect(conferencia.estornoComOBalcao).not.toHaveBeenCalled();
+  });
+
+  it('conta do Mercado Pago desligada (o resolvedor cai no sandbox) → nunca diz que devolveu', async () => {
+    const { service, prisma, gw, conferencia } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue({ ...PEDIDO });
+    prisma.pointPayment.findFirst.mockResolvedValue({
+      id: 'pp4',
+      status: 'approved',
+      paymentId: 'MP9',
+      tipo: 'debito',
+      amountCents: 3000,
+    });
+    gw.nome = 'sandbox';
+    gw.reembolsar.mockResolvedValue({ refundId: 'S1', status: 'approved' });
+
+    const res = await service.cancelarPorId('ped1', 'x', 'admin');
+
+    expect(gw.reembolsar).not.toHaveBeenCalled();
+    expect(prisma.pointPayment.update).not.toHaveBeenCalled();
+    expect(res.estorno.situacao).toBe('processando');
+    expect(conferencia.estornoPedido.mock.calls[0][0].aceito).toBe(false);
+  });
+
+  it('o acompanhamento que não gravou não vira erro para quem pediu o estorno aceito', async () => {
+    const { service, prisma, gw, conferencia } = makeService();
+    prisma.pedido.findFirst.mockResolvedValue({ ...PEDIDO });
+    prisma.pointPayment.findFirst.mockResolvedValue({
+      id: 'pp4',
+      status: 'approved',
+      paymentId: 'MP9',
+      tipo: 'debito',
+      amountCents: 3000,
+    });
+    gw.reembolsar.mockResolvedValue({ refundId: 'R', status: 'approved' });
+    conferencia.estornoPedido.mockRejectedValue(new Error('banco fora'));
+
+    const res = await service.cancelarPorId('ped1', 'x', 'admin');
+    expect(res.estorno.feito).toBe(true);
   });
 
   it('cancelarPorChave sem idempotencyKey nem regemComandaId → 400', async () => {

@@ -1,18 +1,28 @@
 import {
+  BadGatewayException,
   BadRequestException,
+  ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantContext } from '../tenant/tenant-context';
+import { ConferenciaRegistro } from './conferencia-registro.service';
 import { CriarPointDto } from './dto/criar-point.dto';
+import { PREFIXO_TESTE } from './point-teste.service';
 import {
   listarPointDevices,
+  MaquininhaOcupadaError,
   MercadoPagoPointGateway,
   parsePointWebhook,
+  type CancelamentoNaPoint,
+  type ConsultaPoint,
   type PointDevice,
 } from './psp/mercadopago-point.gateway';
+import { PspSemRespostaError } from './psp/psp-gateway';
 import { PspResolver, type AvisoMercadoPago } from './psp/psp-resolver';
 
 /** Cobrança Point como o totem enxerga (nunca expõe token/intentId). */
@@ -23,17 +33,34 @@ export interface PointView {
   tipo: string;
 }
 
+/** Cobrança aberta há mais do que isto na mesma maquininha foi abandonada (o totem espera 120 s). */
+const ABANDONADA_APOS_MS = 3 * 60_000;
+/** Quantas cobranças esquecidas se tenta tirar da maquininha antes de mandar a nova. */
+const LIMPAR_ATE = 3;
+
+const MSG_COBRANCA_NAO_ACEITA =
+  'O Mercado Pago não aceitou a cobrança nesta maquininha. Escolha outra forma de pagamento ou chame um atendente.';
+
+type Cobranca = Prisma.PointPaymentGetPayload<object>;
+
 /**
  * PointService — cartão na maquininha Point Smart (modo PDV). Multi-tenant pelo
  * middleware do Prisma (o device abre o contexto pelo X-Device-Token). Espelha o
  * PixService: criar → polling do status → webhook re-consulta no contexto do
  * tenant da cobrança. Idempotente por orderId.
+ *
+ * O dinheiro é conferido até o fim (`ConferenciaRegistro`): "o totem desistiu" não é "ninguém
+ * pagou" — a cobrança pode seguir na tela da maquininha. Por isso `cancelled` só é gravado quando o
+ * Mercado Pago confirma, e o pagamento que aparece depois é devolvido pela rotina.
  */
 @Injectable()
 export class PointService {
+  private readonly logger = new Logger(PointService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly pspResolver: PspResolver,
+    private readonly conferencia: ConferenciaRegistro,
   ) {}
 
   /** Lista as maquininhas Point da conta (admin escolhe o device_id). */
@@ -68,51 +95,148 @@ export class PointService {
     const existente = await this.prisma.pointPayment.findFirst({
       where: { orderId: dto.orderId },
     });
-    // Reaproveita: já aprovado, ou pendente (a maquininha já está com a intent).
+    // Reaproveita: já aprovado (ou já devolvido), ou pendente (a maquininha já está com a intent).
     if (
       existente &&
-      (existente.status === 'approved' || existente.status === 'pending')
+      (existente.status === 'approved' ||
+        existente.status === 'refunded' ||
+        (existente.status === 'pending' && existente.intentId))
     ) {
-      return this._view(existente);
+      return this.paraOTotem(existente);
     }
 
-    await gw.garantirModoPdv();
+    // As duas juntas: o totem espera só 15 s para a maquininha acender.
+    await Promise.all([
+      gw.garantirModoPdv().catch((e: unknown) => {
+        this.logger.warn(
+          `Maquininha ${gw.deviceId} fora do modo integrado: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        throw new BadGatewayException(MSG_COBRANCA_NAO_ACEITA);
+      }),
+      this.liberarMaquininha(gw, dto.orderId, totemId),
+    ]);
+
+    // A linha nasce ANTES de falar com o Mercado Pago. Se a criação passar do prazo, a maquininha
+    // pode acender mesmo assim: sem a linha, o cliente pagava uma cobrança que o GoGeM desconhecia.
     const tipo = dto.tipo ?? 'credit';
-    const intent = await gw.criarIntent({
-      amountCents: dto.amountCents,
-      orderId: dto.orderId,
-      tipo,
-    });
-
-    if (existente) {
-      const upd = await this.prisma.pointPayment.update({
-        where: { id: existente.id },
-        data: {
-          deviceId: gw.deviceId,
-          intentId: intent.intentId,
-          amountCents: dto.amountCents,
-          tipo,
-          status: 'pending',
-          paymentId: null,
-        },
-      });
-      await this.registrar(upd, 'reuso');
-      return this._view(upd);
-    }
-
-    const data = {
-      orderId: dto.orderId,
+    const dados = {
       deviceId: gw.deviceId,
-      intentId: intent.intentId,
+      intentId: null,
       amountCents: dto.amountCents,
       tipo,
       status: 'pending',
-    } satisfies Omit<Prisma.PointPaymentUncheckedCreateInput, 'tenantId'>;
-    const criado = await this.prisma.pointPayment.create({
-      data: data as Prisma.PointPaymentUncheckedCreateInput,
+      paymentId: null,
+    };
+    const linha = existente
+      ? await this.prisma.pointPayment.update({
+          where: { id: existente.id },
+          data: dados,
+        })
+      : await this.prisma.pointPayment.create({
+          data: {
+            orderId: dto.orderId,
+            ...dados,
+          } as Prisma.PointPaymentUncheckedCreateInput,
+        });
+    await this.conferencia.abrir({
+      orderId: dto.orderId,
+      meio: 'point',
+      amountCents: dto.amountCents,
+      dispositivoId: totemId,
     });
-    await this.registrar(criado, 'criar');
-    return this._view(criado);
+
+    let intentId: string;
+    try {
+      ({ intentId } = await gw.criarIntent({
+        amountCents: dto.amountCents,
+        orderId: dto.orderId,
+        tipo,
+      }));
+    } catch (e) {
+      throw await this.naoAcionou(linha, e);
+    }
+    const criada = await this.prisma.pointPayment.update({
+      where: { id: linha.id },
+      data: { intentId },
+    });
+    await this.registrar(criada, existente ? 'reuso' : 'criar');
+    return this._view(criada);
+  }
+
+  /** A maquininha não foi acionada: guarda o que se sabe e devolve o erro para o totem. */
+  private async naoAcionou(p: Cobranca, e: unknown): Promise<Error> {
+    const m = e instanceof Error ? e.message : String(e);
+    this.logger.warn(`Maquininha não acionada (pedido ${p.orderId}): ${m}`);
+    if (e instanceof PspSemRespostaError) {
+      // Pode ter acendido: fica pendente, e a rotina procura o pagamento pelo número do pedido.
+      await this.conferencia.desistir(
+        p.orderId,
+        'A maquininha não respondeu quando o totem a acionou',
+      );
+      await this.registrar(p, 'sem_resposta');
+      return new ServiceUnavailableException(
+        'A maquininha não respondeu. Se ela acendeu com o valor, cancele nela antes de tentar de novo.',
+      );
+    }
+    // Respondeu que não: nada foi criado, e a rotina encerra na primeira conferida.
+    const recusada = await this.prisma.pointPayment.update({
+      where: { id: p.id },
+      data: { status: 'error' },
+    });
+    await this.conferencia.desistir(p.orderId, 'A maquininha não foi acionada');
+    await this.registrar(recusada, 'recusada');
+    return e instanceof MaquininhaOcupadaError
+      ? new ConflictException(e.message)
+      : new BadGatewayException(MSG_COBRANCA_NAO_ACEITA);
+  }
+
+  /**
+   * Tira da maquininha as cobranças que ninguém acompanha mais. Uma cobrança esquecida na tela dela
+   * impede a próxima ("não foi possível acionar") — ou é paga pelo cliente seguinte. Só mexe no que
+   * foi abandonado: desistência gravada, cobrança do MESMO totem (ele está pedindo outra) ou velha.
+   * Nunca lança: é preparo, não condição da venda.
+   */
+  private async liberarMaquininha(
+    gw: MercadoPagoPointGateway,
+    orderId: string,
+    totemId?: string,
+  ): Promise<void> {
+    try {
+      const abertas = await this.prisma.pointPayment.findMany({
+        where: {
+          deviceId: gw.deviceId,
+          status: 'pending',
+          intentId: { not: null },
+          orderId: { not: orderId },
+          createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) },
+          // A cobrança de teste do painel é de outra API do Mercado Pago e expira sozinha.
+          NOT: { orderId: { startsWith: PREFIXO_TESTE } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: LIMPAR_ATE,
+      });
+      await Promise.all(
+        abertas.map(async (p) => {
+          const c = await this.prisma.pagamentoConferencia.findFirst({
+            where: { orderId: p.orderId },
+          });
+          const abandonada =
+            !!c?.desistiuEm ||
+            (!!totemId && c?.dispositivoId === totemId) ||
+            Date.now() - p.createdAt.getTime() > ABANDONADA_APOS_MS;
+          if (!abandonada) return; // outro totem está cobrando nela agora
+          await this.conferencia.desistir(
+            p.orderId,
+            'O totem começou outra cobrança na mesma maquininha',
+          );
+          await this.cancelarNoMercadoPago(p, gw);
+        }),
+      );
+    } catch (e) {
+      this.logger.warn(
+        `Limpeza da maquininha não concluída: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
 
   /**
@@ -120,10 +244,7 @@ export class PointService {
    * journal é auditoria, não pode derrubar a cobrança). O tenantId é injetado
    * pelo middleware (o create roda no contexto do tenant da cobrança).
    */
-  private async registrar(
-    p: Prisma.PointPaymentGetPayload<object>,
-    origem: string,
-  ): Promise<void> {
+  private async registrar(p: Cobranca, origem: string): Promise<void> {
     try {
       const data = {
         pointPaymentId: p.id,
@@ -163,7 +284,7 @@ export class PointService {
     if (!p) throw new NotFoundException('Cobrança Point não encontrada.');
     // Gateway com a maquininha DA cobrança (não a padrão da loja).
     const gw = await this.pspResolver.resolverPoint(p.deviceId);
-    return this._view(await this._reconciliar(p, gw));
+    return this.paraOTotem(await this._reconciliar(p, gw));
   }
 
   /** F10: status por orderId (recuperação no boot). null = não há cobrança. */
@@ -171,23 +292,49 @@ export class PointService {
     const p = await this.prisma.pointPayment.findFirst({ where: { orderId } });
     if (!p) return null;
     const gw = await this.pspResolver.resolverPoint(p.deviceId);
-    return this._view(await this._reconciliar(p, gw));
+    const r = await this._reconciliar(p, gw);
+    const vale =
+      r.status !== 'approved' ||
+      (await this.conferencia.avisarNaRecuperacao(orderId));
+    return { ...this._view(r), ...(vale ? {} : { status: 'cancelled' }) };
   }
 
-  async cancelar(id: string): Promise<PointView> {
+  /**
+   * O totem desistiu (o cliente tocou em cancelar, ou o tempo acabou).
+   *
+   * Pergunta ao Mercado Pago ANTES de cancelar: o cliente pode ter pago nesse segundo. Aí o totem
+   * que sabe ouvir (`aceitaAprovado`) conclui a venda; o que ignora esta resposta já disse
+   * "cancelado" ao cliente, e o dinheiro volta sozinho.
+   *
+   * Ao totem a resposta é sempre "cancelada", mas no banco ela só vira `cancelled` com o Mercado
+   * Pago confirmando: ele recusa o cancelamento quando a cobrança já está na tela da maquininha.
+   */
+  async cancelar(
+    id: string,
+    opcoes: { aceitaAprovado?: boolean } = {},
+  ): Promise<PointView> {
     const p = await this.prisma.pointPayment.findFirst({ where: { id } });
     if (!p) throw new NotFoundException('Cobrança Point não encontrada.');
-    if (p.status === 'pending') {
-      const gw = await this.pspResolver.resolverPoint(p.deviceId);
-      if (gw && p.intentId) await gw.cancelar(p.intentId);
-      const cancelado = await this.prisma.pointPayment.update({
-        where: { id: p.id },
-        data: { status: 'cancelled' },
-      });
-      await this.registrar(cancelado, 'cancelar');
-      return this._view(cancelado);
+    const gw = await this.pspResolver.resolverPoint(p.deviceId);
+    let atual = await this._reconciliar(p, gw);
+
+    if (atual.status === 'approved' && opcoes.aceitaAprovado) {
+      return this.paraOTotem(atual);
     }
-    return this._view(p);
+    const motivo =
+      atual.status === 'approved'
+        ? 'Pago no instante em que o totem cancelou'
+        : 'O totem cancelou ou o tempo acabou';
+    const desistiu = await this.conferencia.desistir(atual.orderId, motivo);
+    if (atual.status === 'approved') {
+      // Só não vale quando o totem já soube do "aprovado" por outra consulta: aí a venda é dele.
+      if (!desistiu) return this.paraOTotem(atual);
+    } else if (atual.status === 'pending') {
+      const r = await this.cancelarNoMercadoPago(atual, gw);
+      if (r === 'cancelada') atual = { ...atual, status: 'cancelled' };
+      else await this.registrar(atual, 'cancelar');
+    }
+    return { ...this._view(atual), status: 'cancelled' };
   }
 
   async webhook(
@@ -196,66 +343,180 @@ export class PointService {
     cabecalhos: Omit<AvisoMercadoPago, 'query'> = {},
   ): Promise<{ ok: true }> {
     const parsed = parsePointWebhook(body, query);
-    if (parsed) {
-      await TenantContext.runAsSystem(async () => {
-        const p = await this.prisma.pointPayment.findFirst({
+    if (!parsed) return { ok: true };
+    // Acha a cobrança em QUALQUER empresa e só então entra no contexto da dela — fora do de
+    // sistema: dentro dele o filtro por empresa não vale, e a credencial e a assinatura lidas
+    // podiam ser as de outra loja.
+    const p = await TenantContext.runAsSystem(
+      async () =>
+        await this.prisma.pointPayment.findFirst({
           where: { intentId: parsed.intentId },
-        });
-        if (!p) return;
-        await TenantContext.run({ tenantId: p.tenantId }, async () => {
-          // Assinatura ANTES de qualquer consulta ao Mercado Pago (401 se falhar).
-          await this.pspResolver.conferirAviso(
-            { ...cabecalhos, query },
-            parsed.intentId,
-          );
-          const gw = await this.pspResolver.resolverPoint(p.deviceId);
-          await this._reconciliar(p, gw);
-        });
-      });
-    }
+        }),
+    );
+    if (!p) return { ok: true };
+    await TenantContext.run({ tenantId: p.tenantId }, async () => {
+      // Assinatura ANTES de qualquer consulta ao Mercado Pago (401 se falhar).
+      await this.pspResolver.conferirAviso(
+        { ...cabecalhos, query },
+        parsed.intentId,
+      );
+      const gw = await this.pspResolver.resolverPoint(p.deviceId);
+      const r = await this._reconciliar(p, gw, { forcar: true });
+      if (r.status === 'approved') {
+        await this.conferencia.apareceuPaga(r.orderId);
+      }
+    });
     return { ok: true };
   }
 
-  private async _reconciliar(
-    p: Prisma.PointPaymentGetPayload<object>,
-    gw: MercadoPagoPointGateway | null,
-  ): Promise<Prisma.PointPaymentGetPayload<object>> {
-    if (p.status !== 'pending' || !gw || !p.intentId) return p;
-    const r = await gw.consultar(p.intentId);
-    if (r.status === p.status) return p;
-    // Aprovado: o cliente escolheu a forma NA maquininha (crédito/débito/
-    // voucher) — busca a forma REAL uma vez e grava por cima do placeholder
-    // (relatório de taxas fiel). Se o MP não responder, mantém o placeholder.
-    let tipo = p.tipo;
-    let bandeira = p.bandeira;
-    if (r.status === 'approved' && r.paymentId) {
-      try {
-        const pg = await gw.consultarPagamento(r.paymentId);
-        if (pg.tipo) tipo = pg.tipo;
-        if (pg.bandeira) bandeira = pg.bandeira;
-      } catch {
-        /* mantém o placeholder — não bloqueia a confirmação do pagamento */
+  // ─── Para a rotina da conferência ──────────────────────────────────────────
+
+  /**
+   * Pergunta de novo ao Mercado Pago, mesmo com um fim já gravado aqui. `null` = sem resposta (ou a
+   * loja está sem a maquininha configurada): não se sabe, tenta-se depois.
+   */
+  async reconsultar(orderId: string): Promise<string | null> {
+    const p = await this.prisma.pointPayment.findFirst({ where: { orderId } });
+    if (!p) return 'error';
+    if (p.status === 'refunded') return p.status;
+    const gw = await this.pspResolver.resolverPoint(p.deviceId);
+    if (!gw) return null;
+    try {
+      const r = await this.consultarEGravar(p, gw);
+      if (r.status === 'approved' && !r.paymentId) {
+        await this.completarPagamento(r, gw);
       }
+      return r.status;
+    } catch (e) {
+      if (e instanceof PspSemRespostaError) return null;
+      throw e;
     }
+  }
+
+  /** Aprovada só pelo estado da cobrança, sem o pagamento: sem o id dele não há como estornar. */
+  private async completarPagamento(
+    p: Cobranca,
+    gw: MercadoPagoPointGateway,
+  ): Promise<void> {
+    const pago = await gw.acharAprovadoPorPedido(p.orderId);
+    if (!pago) return;
+    const completa = await this.prisma.pointPayment.update({
+      where: { id: p.id },
+      data: { paymentId: pago.id, tipo: pago.tipo, bandeira: pago.bandeira },
+    });
+    await this.registrar(completa, 'reconciliacao');
+  }
+
+  /** Cancela na maquininha a cobrança abandonada (só vale enquanto ela não a pegou). */
+  async cancelarAbandonada(orderId: string): Promise<CancelamentoNaPoint> {
+    const p = await this.prisma.pointPayment.findFirst({ where: { orderId } });
+    if (!p) return 'recusada';
+    return this.cancelarNoMercadoPago(
+      p,
+      await this.pspResolver.resolverPoint(p.deviceId),
+    );
+  }
+
+  private async cancelarNoMercadoPago(
+    p: Cobranca,
+    gw: MercadoPagoPointGateway | null,
+  ): Promise<CancelamentoNaPoint> {
+    if (!gw || !p.intentId) return 'sem_resposta';
+    const r = await gw.cancelar(p.intentId);
+    if (r === 'cancelada') {
+      const cancelada = await this.prisma.pointPayment.update({
+        where: { id: p.id },
+        data: { status: 'cancelled' },
+      });
+      await this.registrar(cancelada, 'cancelar');
+    }
+    return r;
+  }
+
+  /** O mesmo que `consultarEGravar`, sem erro quando o Mercado Pago não responde (fica como está). */
+  private async _reconciliar(
+    p: Cobranca,
+    gw: MercadoPagoPointGateway | null,
+    opcoes: { forcar?: boolean } = {},
+  ): Promise<Cobranca> {
+    if (!gw || p.status === 'refunded') return p;
+    if (p.status !== 'pending' && !opcoes.forcar) return p;
+    try {
+      return await this.consultarEGravar(p, gw);
+    } catch (e) {
+      if (e instanceof PspSemRespostaError) return p;
+      throw e;
+    }
+  }
+
+  private async consultarEGravar(
+    p: Cobranca,
+    gw: MercadoPagoPointGateway,
+  ): Promise<Cobranca> {
+    const r = p.intentId
+      ? await gw.consultar(p.intentId)
+      : await this.procurarPeloPedido(p.orderId, gw);
+    if (!mudou(p.status, r.status)) return p;
+    // Aprovado: o cliente escolheu a forma NA maquininha (crédito/débito/voucher). A consulta já
+    // traz a forma REAL por cima do placeholder (relatório de taxas fiel); sem ela, fica o que havia.
     const atualizado = await this.prisma.pointPayment.update({
       where: { id: p.id },
       data: {
         status: r.status,
         paymentId: r.paymentId ?? p.paymentId,
-        tipo,
-        bandeira,
+        tipo: r.tipo ?? p.tipo,
+        bandeira: r.bandeira ?? p.bandeira,
       },
     });
     await this.registrar(atualizado, 'reconciliacao');
     return atualizado;
   }
 
-  private _view(p: Prisma.PointPaymentGetPayload<object>): PointView {
+  /** A criação ficou sem resposta (não há o id da cobrança): procura um pagamento deste pedido. */
+  private async procurarPeloPedido(
+    orderId: string,
+    gw: MercadoPagoPointGateway,
+  ): Promise<ConsultaPoint> {
+    const pago = await gw.acharAprovadoPorPedido(orderId);
+    return pago
+      ? {
+          status: 'approved',
+          paymentId: pago.id,
+          tipo: pago.tipo,
+          bandeira: pago.bandeira,
+        }
+      : { status: 'pending' };
+  }
+
+  /** O que o totem pode ouvir: "aprovado" só se ninguém desistiu desta cobrança antes. */
+  private async paraOTotem(p: Cobranca): Promise<PointView> {
+    if (
+      p.status === 'approved' &&
+      !(await this.conferencia.avisar(p.orderId))
+    ) {
+      return { ...this._view(p), status: 'cancelled' };
+    }
+    return this._view(p);
+  }
+
+  private _view(p: Cobranca): PointView {
     return {
       id: p.id,
-      status: p.status,
+      // O totem não conhece "refunded" (deixaria o pedido preso): para ele, não há venda.
+      status: p.status === 'refunded' ? 'cancelled' : p.status,
       amountCents: p.amountCents,
       tipo: p.tipo,
     };
   }
+}
+
+/**
+ * O que o Mercado Pago diz muda o que está gravado? A cobrança com fim gravado não volta a
+ * "pendente", e a aprovada só muda para "devolvida".
+ */
+function mudou(atual: string, novo: string): boolean {
+  if (novo === atual) return false;
+  if (atual === 'pending') return true;
+  if (atual === 'approved') return novo === 'refunded';
+  return novo === 'approved' || novo === 'refunded';
 }

@@ -7,6 +7,7 @@ import '../../data/catalog/aparencia.dart';
 import '../../data/catalog/catalog_sync.dart';
 import '../../widgets/gogem_robot.dart';
 import '../gogen/gogen_sucesso.dart';
+import '../templates/comum/sucesso_comum.dart';
 import '../templates/kiosk_template.dart';
 import '../templates/providers.dart';
 
@@ -20,9 +21,13 @@ class ConfirmacaoScreen extends ConsumerStatefulWidget {
       required this.senha,
       this.impresso = true,
       this.dinheiro = false,
-      this.fiscal = true});
+      this.fiscal = true,
+      this.provisoria = false});
   final String senha;
   final bool impresso;
+
+  /// `true` = a loja não respondeu a tempo: [senha] é a do totem, e o balcão vai chamar outra.
+  final bool provisoria;
 
   /// Pagamento em dinheiro: exibe a orientação de pagar no caixa.
   final bool dinheiro;
@@ -83,6 +88,7 @@ class _ConfirmacaoScreenState extends ConsumerState<ConfirmacaoScreen>
           dinheiro: widget.dinheiro,
           segundos: _segundos,
           fiscal: widget.fiscal,
+          provisoria: widget.provisoria,
           onNovoPedido: () => context.go('/descanso'),
         ),
       );
@@ -98,6 +104,7 @@ class _ConfirmacaoScreenState extends ConsumerState<ConfirmacaoScreen>
           dinheiro: widget.dinheiro,
           segundos: _segundos,
           fiscal: widget.fiscal,
+          provisoria: widget.provisoria,
           onNovoPedido: () => context.go('/descanso'),
           mov: ref.watch(movimentoProvider),
         )),
@@ -122,7 +129,27 @@ class _ConfirmacaoScreenState extends ConsumerState<ConfirmacaoScreen>
             const SizedBox(height: 24),
             Text('PEDIDO CONFIRMADO!', style: t.headlineMedium),
             const SizedBox(height: 8),
-            Text('retire pelo número', style: t.bodyMedium),
+            Text(
+                widget.provisoria
+                    ? 'mostre este número no balcão'
+                    : 'retire pelo número',
+                style: t.bodyMedium),
+            if (widget.provisoria)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                child: Container(
+                  key: const ValueKey('aviso-senha-provisoria'),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: GogemColors.heat),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(textoSenhaProvisoria,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: GogemColors.heat, fontSize: 16)),
+                ),
+              ),
             if (widget.dinheiro)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
@@ -139,7 +166,8 @@ class _ConfirmacaoScreenState extends ConsumerState<ConfirmacaoScreen>
                     const Icon(Icons.point_of_sale,
                         color: GogemColors.cheese, size: 40),
                     const SizedBox(height: 8),
-                    Text('PAGUE NO CAIXA PARA RETIRAR',
+                    Text(textoPagueNoCaixa,
+                        textAlign: TextAlign.center,
                         style: t.titleLarge?.copyWith(
                             color: GogemColors.ink,
                             fontWeight: FontWeight.bold)),
@@ -184,10 +212,13 @@ class _ConfirmacaoScreenState extends ConsumerState<ConfirmacaoScreen>
                 ),
               ),
             const SizedBox(height: 12),
-            Text(widget.senha,
-                key: const ValueKey('senha'),
-                style: t.displayLarge?.copyWith(
-                    fontSize: 120, color: GogemColors.cheese, height: 1)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(widget.senha,
+                  key: const ValueKey('senha'),
+                  style: t.displayLarge?.copyWith(
+                      fontSize: 120, color: GogemColors.cheese, height: 1)),
+            ),
             const SizedBox(height: 32),
             TextButton(
               onPressed: () => context.go('/descanso'),

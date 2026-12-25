@@ -15,7 +15,8 @@ const _t = brasa2Tokens;
 /// Confirmação do **Brasa 2.0** (docs/templates/01 §6.8, 00 §4.8): check com anel pulsando,
 /// "Pedido confirmado!", a senha gigante contando, o recibo saindo e o confete. Os avisos de
 /// segurança são os MESMOS da GoGen, com as mesmas chaves (ERR-022/V20):
-/// - `dinheiro` → "PAGUE NO CAIXA PARA RETIRAR" (`aviso-caixa`);
+/// - `provisoria` → "senha provisória — …mostre no balcão" (`aviso-senha-provisoria`);
+/// - `dinheiro` → "PAGUE NO CAIXA PARA SER PRODUZIDO" (`aviso-caixa`);
 /// - `impresso == false` → "cupom não impresso — ANOTE A SENHA…" (`aviso-sem-cupom`);
 /// - `fiscal == false` → "cupom fiscal não impresso — retire no balcão…" (`aviso-sem-nota`).
 /// VIEW PURA: o auto-retorno e a navegação ficam no `ConfirmacaoScreen`.
@@ -61,21 +62,31 @@ class Brasa2Sucesso extends StatelessWidget {
                     padding: EdgeInsets.symmetric(horizontal: context.dz(48), vertical: context.dz(28)),
                     decoration: BoxDecoration(color: _t.surface, borderRadius: BorderRadius.circular(context.dz(_t.raio))),
                     child: Column(children: [
-                      Text('Sua senha', style: brasaTexto(context, 28, cor: _t.muted)),
+                      Text(p.rotuloDaSenha, style: brasaTexto(context, 28, cor: _t.muted)),
                       SizedBox(height: context.dz(10)),
-                      ContagemSenha(senha: p.senha, estilo: brasaTitulo(context, 170, cor: _t.accent), mov: mov),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: ContagemSenha(senha: p.senha, estilo: brasaTitulo(context, 170, cor: _t.accent), mov: mov),
+                      ),
                       SizedBox(height: context.dz(10)),
-                      Text('Vamos chamar sua senha no painel',
+                      Text(p.fraseDaSenha,
                           textAlign: TextAlign.center, style: brasaTexto(context, 32, altura: 1.4)),
                     ]),
                   ),
                 ),
+                if (p.provisoria) ...[
+                  SizedBox(height: context.dz(24)),
+                  const Brasa2Aviso(
+                    key: ValueKey('aviso-senha-provisoria'),
+                    titulo: textoSenhaProvisoria,
+                  ),
+                ],
                 if (p.dinheiro) ...[
                   SizedBox(height: context.dz(24)),
                   const Brasa2Aviso(
                     key: ValueKey('aviso-caixa'),
                     icone: BrasaIcone.dinheiro,
-                    titulo: 'PAGUE NO CAIXA PARA RETIRAR',
+                    titulo: textoPagueNoCaixa,
                     detalhe: 'dirija-se ao caixa, informe a senha e efetue o pagamento',
                   ),
                 ],

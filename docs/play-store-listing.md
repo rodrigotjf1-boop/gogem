@@ -88,7 +88,8 @@ O totem só funciona pareado, e o código normal vale 15 min e uma vez. Para a r
 `apps/api/src/dispositivo/revisao-da-play.ts`):
 
 1. Uma loja de **demonstração** no GoGeM (empresa própria, sem integração com loja real, cardápio de exemplo, pagamento
-   "Dinheiro"/"pague no caixa" — o revisor não pode pagar nem precisa).
+   "Dinheiro"/"pague no caixa" — o revisor não pode pagar nem precisa). **Todo produto e toda opção com código PDV
+   preenchido** (qualquer número): item sem código é barrado antes de pagar, e o revisor não concluiria o pedido.
 2. Na Frota dessa loja, um totem chamado exatamente **`Revisão Google Play`** (o nome é a trava: o código não toma
    nenhum outro totem).
 3. Na API (EasyPanel), a variável `PLAY_REVISAO_TOTEM=<6 dígitos>:<id do totem>`. Sem a variável, o código é desligado.

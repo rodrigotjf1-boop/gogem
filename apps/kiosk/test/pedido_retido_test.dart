@@ -33,21 +33,57 @@ class _ComServidor extends HostServidorNotifier {
       const DestinoServidor(apiBase: 'https://servidor.loja/api/v1');
 }
 
+/// Recusa o 1º cartão e aprova o 2º.
+class _RecusaEDepoisAprova extends FakePaymentProvider {
+  _RecusaEDepoisAprova() : super(delay: Duration.zero);
+  int cobrancas = 0;
+
+  @override
+  Future<PaymentResult> start(PaymentRequest req) => cobrancas++ == 0
+      ? FakePaymentProvider(outcome: FakeOutcome.denied, delay: Duration.zero)
+          .start(req)
+      : super.start(req);
+}
+
 void main() {
   late List<String> chamadas;
+  late Map<String, String> corpos;
 
-  http.Client servidorFake({bool falhaAoAbrir = false}) =>
+  http.Client servidorFake(
+          {bool falhaAoAbrir = false,
+          String? recusaAoAbrir,
+          bool liberarFora = false,
+          String? prefixo}) =>
       MockClient((req) async {
         chamadas.add('${req.method} ${req.url.path}');
+        corpos['${req.method} ${req.url.path}'] = req.body;
         if (req.url.path.endsWith('/vendas/retido')) {
           if (falhaAoAbrir) return http.Response('erro', 500);
+          if (recusaAoAbrir != null) {
+            return http.Response(jsonEncode({'message': recusaAoAbrir}), 422,
+                headers: {'content-type': 'application/json; charset=utf-8'});
+          }
           return http.Response(
-              jsonEncode({'pedidoId': 'ped-1', 'senha': 42, 'total': 7}), 201,
+              jsonEncode({
+                'pedidoId': 'ped-1',
+                'senha': 42,
+                if (prefixo != null) 'senhaPrefixo': prefixo,
+                'total': 7
+              }),
+              201,
               headers: {'content-type': 'application/json'});
         }
         if (req.url.path.endsWith('/vendas/ped-1/liberar')) {
+          if (liberarFora) return http.Response('fora do ar', 503);
+          // Como o Regem responde (`venderTotem`): o número e a letra, separados.
           return http.Response(
-              jsonEncode({'comandaId': 'c1', 'senha': 42, 'total': 7}), 201,
+              jsonEncode({
+                'comandaId': 'c1',
+                'senha': 42,
+                if (prefixo != null) 'senhaPrefixo': prefixo,
+                'total': 7
+              }),
+              201,
               headers: {'content-type': 'application/json'});
         }
         if (req.url.path.endsWith('/vendas/ped-1/cancelar')) {
@@ -62,6 +98,7 @@ void main() {
     WidgetTester tester, {
     required http.Client client,
     FakeOutcome outcome = FakeOutcome.approved,
+    FakePaymentProvider? maquininha,
   }) async {
     final snap = MenuSnapshot.fromPublicadoJson(publicadoFixture);
     await tester.pumpWidget(ProviderScope(
@@ -74,7 +111,7 @@ void main() {
             bearer: '',
             deviceToken: 'tok',
             client: client)),
-        paymentProviderProvider.overrideWithValue(
+        paymentProviderProvider.overrideWithValue(maquininha ??
             FakePaymentProvider(outcome: outcome, delay: Duration.zero)),
       ],
       child: const GogemKioskApp(iniciarSync: false),
@@ -93,7 +130,13 @@ void main() {
     expect(find.text('PAGAMENTO'), findsOneWidget);
   }
 
-  setUp(() => chamadas = []);
+  setUp(() {
+    chamadas = [];
+    corpos = {};
+  });
+
+  String senhaNaTela(WidgetTester t) =>
+      t.widget<Text>(find.byKey(const ValueKey('senha'))).data!;
 
   testWidgets('aprovado: abre o retido, mostra a senha do servidor e LIBERA',
       (tester) async {
@@ -154,6 +197,59 @@ void main() {
     // Cobrar sem conseguir registrar deixaria o cliente pago e a cozinha sem pedido.
     expect(find.byKey(const ValueKey('pagamento-erro')), findsOneWidget);
     expect(chamadas.any((c) => c.contains('liberar')), isFalse);
+  });
+
+  testWidgets('a senha vem com a letra da série: o número sozinho repete o do balcão',
+      (tester) async {
+    await ateOPagamento(tester, client: servidorFake(prefixo: 'T'));
+    await tester.tap(find.byKey(const ValueKey('forma-cartao')));
+    await _bombear(tester, 20);
+    expect(senhaNaTela(tester), 'T-42');
+    // Não pergunta à nuvem: quem responde pelo pedido aqui é o servidor da loja.
+    expect(chamadas.any((c) => c.contains('conferir')), isFalse);
+    await tester.pump(const Duration(seconds: 41));
+    await _bombear(tester);
+  });
+
+  testWidgets('recusou, pagou na 2ª tentativa e a loja caiu: segue a MESMA senha da loja',
+      (tester) async {
+    final maquininha = _RecusaEDepoisAprova();
+    await ateOPagamento(tester,
+        client: servidorFake(prefixo: 'T', liberarFora: true),
+        maquininha: maquininha);
+    await tester.tap(find.byKey(const ValueKey('forma-cartao')));
+    await _bombear(tester, 12);
+    expect(find.byKey(const ValueKey('pagamento-erro')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('forma-cartao')));
+    await _bombear(tester, 10);
+    await tester.pump(const Duration(seconds: 3)); // a pausa até a repetição
+    await _bombear(tester, 20);
+
+    expect(maquininha.cobrancas, 2);
+    expect(chamadas.where((c) => c.endsWith('/vendas/retido')), hasLength(1));
+    // A 2ª tentativa grava outra linha no totem, com outro número — que o balcão não conhece.
+    expect(senhaNaTela(tester), 'T-42');
+    // É a senha que a loja deu, mesmo sem a confirmação agora: não é provisória.
+    expect(find.byKey(const ValueKey('aviso-senha-provisoria')), findsNothing);
+    await tester.pump(const Duration(seconds: 41));
+    await _bombear(tester);
+  });
+
+  testWidgets('a loja RECUSA o pedido: manda ao balcão, sem cobrar nem falar em conexão',
+      (tester) async {
+    final maquininha = _RecusaEDepoisAprova();
+    await ateOPagamento(tester,
+        client: servidorFake(recusaAoAbrir: 'Código(s) PDV não encontrado(s): 301'),
+        maquininha: maquininha);
+    await tester.tap(find.byKey(const ValueKey('forma-cartao')));
+    await _bombear(tester, 12);
+
+    expect(maquininha.cobrancas, 0);
+    expect(find.textContaining('Peça no balcão — nada foi cobrado.'), findsOneWidget);
+    expect(find.textContaining('Sem conexão'), findsNothing);
+    // O motivo técnico vai para o relatório, não para o cliente.
+    expect(corpos['POST /api/v1/vendas/falha'], contains('301'));
   });
 }
 

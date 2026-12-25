@@ -25,18 +25,28 @@ export interface Resumo {
 
 export type PedidoStatus = 'pendente' | 'enviado' | 'falha' | 'cancelado';
 
+/**
+ * O dinheiro do pedido cancelado: `confirmado` = o Mercado Pago mostrou o valor devolvido;
+ * `em_andamento` = o GoGeM pediu e acompanha; `recusado` = quem devolve é a loja;
+ * `sem_confirmacao` = conferir no Mercado Pago.
+ */
+export type EstornoNoRelatorio = 'confirmado' | 'em_andamento' | 'recusado' | 'sem_confirmacao';
+
 export interface PedidoRelatorio {
   id: string;
   criadoEm: string;
   dispositivo: string | null;
   cliente: string | null;
   cpf: string | null;
-  senha: number | null;
+  /** A que o cliente levou no papel ("T-5"). */
+  senha: string | number | null;
   status: PedidoStatus;
   totalCentavos: number;
   formas: string[];
   itens: number;
   canceladoMotivo: string | null;
+  /** Ausente na API de antes desta coluna. */
+  estorno?: EstornoNoRelatorio | null;
 }
 
 export interface ProdutoRanking {

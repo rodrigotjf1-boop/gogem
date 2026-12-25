@@ -1,11 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { FUSO_LOJA, inicioDoDia, inicioDoMes } from '../common/fuso-loja';
+import { senhaComSerie } from '../integracoes/regem/regem-sales.client';
 import {
   CancelamentoService,
   CancelamentoResultado,
   type RegraCancelamento,
 } from '../pagamentos/cancelamento.service';
+
+/**
+ * Em que pé está o dinheiro devolvido ao cliente. "Pedido" não é "voltou": só `confirmado` quer
+ * dizer que o Mercado Pago mostrou o valor devolvido.
+ */
+export type EstornoNoRelatorio =
+  | 'confirmado'
+  | 'em_andamento'
+  /** O Mercado Pago recusou: quem devolve é a loja. */
+  | 'recusado'
+  /** Aceito e sem confirmação dele: conferir no Mercado Pago. */
+  | 'sem_confirmacao';
 
 /** Linha do relatório de pedidos. */
 export interface PedidoRelatorio {
@@ -15,12 +28,15 @@ export interface PedidoRelatorio {
   cliente: string | null;
   cpf: string | null;
   consumo: string;
-  senha: number | null;
+  /** A senha que o cliente levou: a do Regem ("T-5") ou, sem a resposta dele, a do próprio totem. */
+  senha: string | number | null;
   status: string;
   totalCentavos: number;
   formas: string[];
   itens: number;
   canceladoMotivo: string | null;
+  /** Só no cancelado que teve pagamento no cartão ou PIX. */
+  estorno: EstornoNoRelatorio | null;
 }
 
 /** Card de faturamento de um período. */
@@ -79,9 +95,14 @@ export class RelatorioService {
       },
       orderBy: { createdAt: 'desc' },
     });
-    const nomes = await this.nomesDispositivos(
-      pedidos.map((p) => p.dispositivoId),
-    );
+    const [nomes, estornos] = await Promise.all([
+      this.nomesDispositivos(pedidos.map((p) => p.dispositivoId)),
+      this.estornosDe(
+        pedidos
+          .filter((p) => p.status === 'cancelado')
+          .map((p) => p.idempotencyKey),
+      ),
+    ]);
     return pedidos.map((p) => ({
       id: p.id,
       criadoEm: p.createdAt,
@@ -91,12 +112,13 @@ export class RelatorioService {
       cliente: p.cliente,
       cpf: p.cpf,
       consumo: p.consumo,
-      senha: p.senhaLocal,
+      senha: senhaDoCliente(p),
       status: p.status,
       totalCentavos: p.totalCentavos,
       formas: formasDe(p.pagamentos),
       itens: Array.isArray(p.itens) ? p.itens.length : 0,
       canceladoMotivo: p.canceladoMotivo,
+      estorno: estornos.get(p.idempotencyKey) ?? null,
     }));
   }
 
@@ -262,6 +284,18 @@ export class RelatorioService {
 
   // ── internos ──────────────────────────────────────────────────────────────
 
+  /** O estorno de cada pedido cancelado, pelo acompanhamento do pagamento. */
+  private async estornosDe(
+    orderIds: string[],
+  ): Promise<Map<string, EstornoNoRelatorio>> {
+    if (!orderIds.length) return new Map();
+    const linhas = await this.prisma.pagamentoConferencia.findMany({
+      where: { orderId: { in: orderIds }, estornoStatus: { not: null } },
+      select: { orderId: true, estornoStatus: true, desfecho: true },
+    });
+    return new Map(linhas.map((l) => [l.orderId, situacaoNoRelatorio(l)]));
+  }
+
   private async nomesDispositivos(
     ids: (string | null)[],
   ): Promise<Map<string, string>> {
@@ -294,6 +328,25 @@ export class RelatorioService {
     }
     return map;
   }
+}
+
+/** A senha do papel do cliente: a do Regem com a série; sem ela, a que o totem deu sozinho. */
+function senhaDoCliente(p: {
+  regemSenha: number | null;
+  regemResposta: unknown;
+  senhaLocal: number | null;
+}): string | number | null {
+  const r = p.regemResposta as { senhaPrefixo?: string | null } | null;
+  return senhaComSerie(p.regemSenha, r?.senhaPrefixo) ?? p.senhaLocal;
+}
+
+function situacaoNoRelatorio(l: {
+  estornoStatus: string | null;
+  desfecho: string | null;
+}): EstornoNoRelatorio {
+  if (l.estornoStatus === 'feito') return 'confirmado';
+  if (l.estornoStatus === 'negado') return 'recusado';
+  return l.desfecho === 'manual' ? 'sem_confirmacao' : 'em_andamento';
 }
 
 /**

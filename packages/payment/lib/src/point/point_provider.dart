@@ -10,8 +10,8 @@ import 'point_models.dart';
 /// cobrança (a Point acende), emite o [PointChallenge] (a tela mostra "pague na
 /// maquininha") e faz POLLING até aprovar/cancelar/erro/timeout. Resiliente a
 /// rede: erro na consulta NÃO derruba — tenta de novo até o timeout. Em
-/// timeout/cancelamento, CANCELA a intent remota (a maquininha para de pedir o
-/// cartão) — nunca deixa pedido órfão.
+/// timeout/cancelamento, CANCELA a cobrança remota e ouve a resposta — nunca deixa
+/// pedido órfão nem trata como cancelado o que foi pago no último segundo.
 class PointProvider implements PaymentProvider {
   PointProvider(
     this._gateway, {
@@ -49,6 +49,8 @@ class PointProvider implements PaymentProvider {
     final PointCharge charge;
     try {
       charge = await _gateway.criar(req);
+    } on PaymentException {
+      rethrow; // já diz por quê
     } catch (_) {
       throw const PaymentCommunicationException(
         'não foi possível acionar a maquininha',
@@ -77,6 +79,7 @@ class PointProvider implements PaymentProvider {
           return _res(req, PaymentStatus.approved, 'Pagamento aprovado',
               txn: charge.id);
         case 'cancelled':
+        case 'refunded': // o servidor já tinha desistido desta cobrança: o valor voltou
           return _res(req, PaymentStatus.cancelled, 'Pagamento cancelado');
         case 'error':
           return _res(req, PaymentStatus.error, 'Pagamento recusado');
@@ -94,7 +97,11 @@ class PointProvider implements PaymentProvider {
 
   @override
   Future<PaymentResult> cancelTransaction(String originalRef) async {
-    await _cancelarRemoto(originalRef);
+    try {
+      await _gateway.cancelar(originalRef);
+    } catch (_) {
+      // sem resposta: a conferência do servidor cobre
+    }
     return PaymentResult(
       status: PaymentStatus.cancelled,
       orderId: originalRef,
@@ -119,40 +126,36 @@ class PointProvider implements PaymentProvider {
 
   /// Encerra a cobrança. F10: ANTES de cancelar, confirma o status uma última
   /// vez — se o cliente JÁ pagou (approved) enquanto dava timeout/cancelamento,
-  /// NÃO cancela: finaliza. Senão a maquininha teria capturado o dinheiro e o
-  /// totem diria "cancelado" (pedido órfão / cobrança sem venda).
+  /// NÃO cancela: finaliza. O mesmo vale para a RESPOSTA do cancelamento: entre a
+  /// consulta e ele, o cliente ainda pode passar o cartão.
+  ///
+  /// Sem resposta na consulta, cancela mesmo assim: o servidor não derruba o que foi
+  /// pago (responde `approved`, ou devolve o valor sozinho). Parar aqui, como antes,
+  /// deixava a maquininha pedindo o cartão de um pedido que o totem já largou.
   Future<PaymentResult> _abortar(
     PaymentRequest req,
     String chargeId,
     PaymentStatus status,
   ) async {
-    try {
-      final atual = await _gateway.status(chargeId);
-      if (atual.status == 'approved') {
-        return _res(req, PaymentStatus.approved, 'Pagamento aprovado',
-            txn: chargeId);
+    _emit(const PaymentStage(PaymentStage.cancelando));
+    for (final pergunta in [_gateway.status, _gateway.cancelar]) {
+      try {
+        if ((await pergunta(chargeId)).aprovado) {
+          return _res(req, PaymentStatus.approved, 'Pagamento aprovado',
+              txn: chargeId);
+        }
+      } catch (_) {
+        // sem resposta: segue
       }
-    } catch (_) {
-      // Sem rede pra confirmar: NÃO cancela às cegas (poderia estar pago). O
-      // resolvePendings no boot reconcilia por orderId (F10.2).
-      return _res(req, status, _msgAborto(status));
     }
-    await _cancelarRemoto(chargeId);
     return _res(req, status, _msgAborto(status));
   }
 
+  /// O Mercado Pago só cancela de longe enquanto a cobrança não chegou à maquininha: com o valor
+  /// na tela dela, quem cancela é a própria — e a cobrança aberta barra a do próximo cliente.
   String _msgAborto(PaymentStatus status) =>
-      status == PaymentStatus.timeout
-          ? 'Tempo do pagamento esgotado'
-          : 'Pagamento cancelado';
-
-  Future<void> _cancelarRemoto(String chargeId) async {
-    try {
-      await _gateway.cancelar(chargeId);
-    } catch (_) {
-      // best-effort: se a rede caiu, o resolvePendings/expiração cobre.
-    }
-  }
+      '${status == PaymentStatus.timeout ? 'Tempo do pagamento esgotado' : 'Pagamento cancelado'}. '
+      'Se a maquininha ainda mostrar o valor, cancele nela também.';
 
   PaymentResult _res(
     PaymentRequest req,

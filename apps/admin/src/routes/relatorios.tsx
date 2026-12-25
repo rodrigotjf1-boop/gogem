@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { usePodeEscrever } from '@/auth/auth-context';
 import { formatarBRL } from '@/lib/money';
+import { cn } from '@/lib/utils';
 import {
   useCancelarPedido,
   usePedidos,
@@ -17,6 +18,7 @@ import {
   useRelatorioPagamentos,
   useResumo,
   type CancelamentoResultado,
+  type EstornoNoRelatorio,
   type FaturamentoCard,
   type PedidoRelatorio,
   type PedidoStatus,
@@ -319,7 +321,7 @@ function PedidosTabela({
                 <td className="whitespace-nowrap px-4 py-2 font-mono text-xs">
                   {dataHora(p.criadoEm)}
                   {p.senha != null && (
-                    <span className="ml-1 text-muted-foreground">#{p.senha}</span>
+                    <span className="ml-1 text-muted-foreground">senha {p.senha}</span>
                   )}
                 </td>
                 <td className="px-4 py-2">{p.dispositivo ?? '—'}</td>
@@ -342,7 +344,11 @@ function PedidosTabela({
                   {formatarBRL(p.totalCentavos)}
                 </td>
                 <td className="px-4 py-2">
-                  <StatusBadge status={p.status} motivo={p.canceladoMotivo} />
+                  <StatusBadge
+                    status={p.status}
+                    motivo={p.canceladoMotivo}
+                    estorno={p.estorno ?? null}
+                  />
                 </td>
                 {podeCancelar && (
                   <td className="px-4 py-2 text-right">
@@ -373,12 +379,22 @@ function PedidosTabela({
   );
 }
 
+/** O que dizer do dinheiro de um pedido cancelado, sem prometer o que ainda não se sabe. */
+const TEXTO_DO_ESTORNO: Record<EstornoNoRelatorio, string> = {
+  confirmado: 'Dinheiro devolvido ao cliente (confirmado pelo Mercado Pago)',
+  em_andamento: 'Estorno pedido ao Mercado Pago — ainda sem confirmação',
+  recusado: 'O Mercado Pago recusou o estorno: devolva ao cliente',
+  sem_confirmacao: 'Estorno sem confirmação: confira no Mercado Pago',
+};
+
 function StatusBadge({
   status,
   motivo,
+  estorno,
 }: {
   status: PedidoStatus;
   motivo: string | null;
+  estorno: EstornoNoRelatorio | null;
 }) {
   if (status === 'enviado') return <Badge variant="success">Enviado</Badge>;
   if (status === 'cancelado')
@@ -386,6 +402,20 @@ function StatusBadge({
       <span className="inline-flex flex-col">
         <Badge variant="muted">Cancelado</Badge>
         {motivo && <span className="mt-0.5 text-[11px] text-muted-foreground">{motivo}</span>}
+        {estorno && (
+          <span
+            className={cn(
+              'mt-0.5 text-[11px] font-medium',
+              estorno === 'confirmado'
+                ? 'text-success'
+                : estorno === 'em_andamento'
+                  ? 'text-muted-foreground'
+                  : 'text-destructive',
+            )}
+          >
+            {TEXTO_DO_ESTORNO[estorno]}
+          </span>
+        )}
       </span>
     );
   if (status === 'falha') return <Badge variant="outline">Falha</Badge>;

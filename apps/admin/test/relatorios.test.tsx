@@ -133,6 +133,54 @@ describe('Relatórios', () => {
     expect(cancelado).toEqual({ id: 'p1', motivo: 'Falta de saldo' });
   });
 
+  it('mostra a senha como o cliente a levou no papel, com a letra do totem', async () => {
+    baseHandlers();
+    server.use(
+      http.get(`${API}/relatorios/pedidos`, () =>
+        HttpResponse.json([{ ...PEDIDOS[0], senha: 'T-5' }]),
+      ),
+    );
+    montar('gerente');
+
+    expect(await screen.findByText('senha T-5')).toBeInTheDocument();
+  });
+
+  // Pedir o estorno não é o cliente ter recebido: a tela só diz "devolvido" com a confirmação.
+  it.each([
+    ['confirmado', 'Dinheiro devolvido ao cliente (confirmado pelo Mercado Pago)'],
+    ['em_andamento', 'Estorno pedido ao Mercado Pago — ainda sem confirmação'],
+    ['recusado', 'O Mercado Pago recusou o estorno: devolva ao cliente'],
+    ['sem_confirmacao', 'Estorno sem confirmação: confira no Mercado Pago'],
+  ])('pedido cancelado com o estorno %s diz o que houve com o dinheiro', async (estorno, texto) => {
+    baseHandlers();
+    server.use(
+      http.get(`${API}/relatorios/pedidos`, () =>
+        HttpResponse.json([
+          { ...PEDIDOS[0], status: 'cancelado', canceladoMotivo: 'Falta de saldo', estorno },
+        ]),
+      ),
+    );
+    montar('gerente');
+
+    expect(await screen.findByText(texto)).toBeInTheDocument();
+    expect(screen.getByText('Falta de saldo')).toBeInTheDocument();
+  });
+
+  it('cancelado sem pagamento eletrônico (dinheiro) não fala de estorno', async () => {
+    baseHandlers();
+    server.use(
+      http.get(`${API}/relatorios/pedidos`, () =>
+        HttpResponse.json([
+          { ...PEDIDOS[0], status: 'cancelado', canceladoMotivo: 'Cliente desistiu', estorno: null },
+        ]),
+      ),
+    );
+    montar('gerente');
+
+    expect(await screen.findByText('Cliente desistiu')).toBeInTheDocument();
+    expect(screen.queryByText(/Mercado Pago/)).not.toBeInTheDocument();
+  });
+
   it('execução (somente leitura) não vê ação de cancelar', async () => {
     baseHandlers();
     montar('execucao');

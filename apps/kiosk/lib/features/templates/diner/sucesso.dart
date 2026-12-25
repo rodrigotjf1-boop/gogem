@@ -13,7 +13,8 @@ const _t = dinerTokens;
 /// Confirmação do **Diner 58** (docs/templates/05 §6.8 e 00 §4.8): check vermelho com anel
 /// pulsando, "Pedido confirmado!" em Bungee, a senha gigante num cartão de borda tracejada,
 /// o recibo saindo da impressora e confete. Os AVISOS DE SEGURANÇA são os da GoGen — mesmos
-/// textos, mesmas condições e mesmas chaves (ERR-022 / V20): pague no caixa (`dinheiro`),
+/// textos, mesmas condições e mesmas chaves (ERR-022 / V20): senha que o painel não chama
+/// (`provisoria`), pague no caixa (`dinheiro`),
 /// comprovante não impresso (`impresso == false`) e nota fiscal não impressa
 /// (`fiscal == false`). O timer de volta e a navegação ficam na `ConfirmacaoScreen`.
 class DinerSucesso extends ConsumerWidget {
@@ -75,7 +76,7 @@ class DinerSucesso extends ConsumerWidget {
                       child: SizedBox(
                         width: double.infinity,
                         child: Column(children: [
-                          Text('Sua senha', style: _t.texto(context.dz(28), cor: _t.muted)),
+                          Text(p.rotuloDaSenha, style: _t.texto(context.dz(28), cor: _t.muted)),
                           FittedBox(
                             fit: BoxFit.scaleDown,
                             child: ContagemSenha(
@@ -85,16 +86,22 @@ class DinerSucesso extends ConsumerWidget {
                             ),
                           ),
                           SizedBox(height: context.dz(6)),
-                          Text('Vamos chamar sua senha no painel',
+                          Text(p.fraseDaSenha,
                               textAlign: TextAlign.center, style: _t.texto(context.dz(32), altura: 1.4)),
                         ]),
                       ),
                     ),
+                    if (p.provisoria)
+                      const _Aviso(
+                        chave: 'aviso-senha-provisoria',
+                        icone: Icons.confirmation_number_outlined,
+                        texto: textoSenhaProvisoria,
+                      ),
                     if (p.dinheiro)
                       const _Aviso(
                         chave: 'aviso-caixa',
                         icone: Icons.point_of_sale_rounded,
-                        titulo: 'PAGUE NO CAIXA PARA RETIRAR',
+                        titulo: textoPagueNoCaixa,
                         texto: 'dirija-se ao caixa, informe a senha e efetue o pagamento',
                       ),
                     if (!p.impresso)

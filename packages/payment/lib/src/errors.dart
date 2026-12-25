@@ -20,3 +20,10 @@ class PaymentCommunicationException extends PaymentException {
     String message = 'falha de comunicação com o TEF',
   ]) : super(message, code: 'COMM');
 }
+
+/// Nada foi cobrado, e quem recusou disse POR QUÊ (a maquininha está com outra cobrança aberta, não
+/// respondeu…). [message] já vem escrita para o cliente: a tela mostra como está, em vez do
+/// "tente de novo" que não resolveria.
+class PaymentRefusedException extends PaymentException {
+  const PaymentRefusedException(super.message, {super.code});
+}

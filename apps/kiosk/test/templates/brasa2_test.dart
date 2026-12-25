@@ -738,7 +738,7 @@ void main() {
       expect(find.text('Pedido enviado!'), findsOneWidget);
       expect(find.text('DIRIJA-SE AO CAIXA PARA PAGAR'), findsOneWidget);
       expect(find.byKey(const ValueKey('aviso-caixa')), findsOneWidget);
-      expect(find.text('PAGUE NO CAIXA PARA RETIRAR'), findsOneWidget);
+      expect(find.text('PAGUE NO CAIXA PARA SER PRODUZIDO'), findsOneWidget);
       expect(find.text('dirija-se ao caixa, informe a senha e efetue o pagamento'), findsOneWidget);
       expect(find.byKey(const ValueKey('aviso-sem-cupom')), findsOneWidget);
       expect(find.text('cupom não impresso — ANOTE A SENHA e informe o balcão'), findsOneWidget);

@@ -19,6 +19,10 @@ abstract final class Cmd {
   static final alignCenter = Uint8List.fromList([0x1B, 0x61, 0x01]);
   static final boldOn = Uint8List.fromList([0x1B, 0x45, 0x01]);
   static final boldOff = Uint8List.fromList([0x1B, 0x45, 0x00]);
+  /// GS B n — impressão invertida (letra branca no fundo preto). Pega também os espaços:
+  /// é o que faz a tarja ir de um lado ao outro do papel.
+  static final inversoOn = Uint8List.fromList([0x1D, 0x42, 0x01]);
+  static final inversoOff = Uint8List.fromList([0x1D, 0x42, 0x00]);
   /// GS ! n — tamanho (largura<<4 | altura), 0 = normal.
   static Uint8List size(int wMul, int hMul) =>
       Uint8List.fromList([0x1D, 0x21, ((wMul - 1) << 4) | (hMul - 1)]);

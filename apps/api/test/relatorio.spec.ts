@@ -12,6 +12,7 @@ function makeService() {
     },
     dispositivo: { findMany: vi.fn() },
     produto: { findMany: vi.fn() },
+    pagamentoConferencia: { findMany: vi.fn().mockResolvedValue([]) },
   };
   const cancelamento = {
     cancelarPeloPainel: vi.fn(),
@@ -58,6 +59,66 @@ describe('RelatorioService', () => {
     expect(out[0].formas).toEqual(['cartao']);
     expect(out[0].itens).toBe(1);
     expect(out[0].consumo).toBe('viagem');
+    // Sem cancelado na lista, nem pergunta pelos estornos.
+    expect(prisma.pagamentoConferencia.findMany).not.toHaveBeenCalled();
+    expect(out[0].estorno).toBeNull();
+  });
+
+  // Mostrava a senha local do totem, que o cliente não levou e o balcão nunca chamou.
+  it('a senha é a que o cliente levou no papel: a do Regem com a letra; sem ela, a do totem', async () => {
+    const { service, prisma } = makeService();
+    const p = {
+      createdAt: new Date(),
+      status: 'enviado',
+      senhaLocal: 42,
+      pagamentos: [],
+      itens: [],
+    };
+    prisma.pedido.findMany.mockResolvedValue([
+      { ...p, regemSenha: 5, regemResposta: { senhaPrefixo: 'T' } },
+      { ...p, regemSenha: 5, regemResposta: null },
+      { ...p, regemSenha: null, regemResposta: null },
+    ]);
+    prisma.dispositivo.findMany.mockResolvedValue([]);
+    const out = await service.pedidos(new Date(0), new Date());
+    expect(out.map((l) => l.senha)).toEqual(['T-5', 5, 42]);
+  });
+
+  it('o cancelado diz se o dinheiro VOLTOU, e não só que foi pedido', async () => {
+    const { service, prisma } = makeService();
+    const p = {
+      createdAt: new Date(),
+      status: 'cancelado',
+      pagamentos: [],
+      itens: [],
+    };
+    prisma.pedido.findMany.mockResolvedValue(
+      ['voltou', 'pedido', 'recusado', 'sumiu', 'dinheiro'].map((k) => ({
+        ...p,
+        idempotencyKey: k,
+      })),
+    );
+    prisma.dispositivo.findMany.mockResolvedValue([]);
+    prisma.pagamentoConferencia.findMany.mockResolvedValue([
+      { orderId: 'voltou', estornoStatus: 'feito', desfecho: 'estornado' },
+      { orderId: 'pedido', estornoStatus: 'pedido', desfecho: null },
+      { orderId: 'recusado', estornoStatus: 'negado', desfecho: 'manual' },
+      { orderId: 'sumiu', estornoStatus: 'pedido', desfecho: 'manual' },
+    ]);
+    const out = await service.pedidos(new Date(0), new Date());
+    expect(out.map((l) => l.estorno)).toEqual([
+      'confirmado',
+      'em_andamento',
+      'recusado',
+      'sem_confirmacao',
+      null, // em dinheiro: não há o que acompanhar
+    ]);
+    expect(prisma.pagamentoConferencia.findMany.mock.calls[0][0].where).toEqual(
+      {
+        orderId: { in: ['voltou', 'pedido', 'recusado', 'sumiu', 'dinheiro'] },
+        estornoStatus: { not: null },
+      },
+    );
   });
 
   it('faturamento soma só o total e calcula o ticket médio', async () => {

@@ -84,6 +84,32 @@ describe('Frota', () => {
     expect(screen.getByText('Online')).toBeInTheDocument();
   });
 
+  it('mostra a versão do app que o totem informa — e cala o "0.3.0" fixo dos apps antigos', async () => {
+    const [aguardando, noAr] = DISPOSITIVOS;
+    const totem = (id: string, nome: string, appVersao: string) => ({
+      ...noAr!,
+      id,
+      nome,
+      ultimoStatus: { ...noAr!.ultimoStatus, appVersao },
+    });
+    server.use(
+      http.get(`${API}/dispositivos`, () =>
+        HttpResponse.json([
+          aguardando,
+          totem('d2', 'Totem novo', '0.6.13+44'),
+          totem('d3', 'Totem antigo', '0.3.0'),
+        ]),
+      ),
+    );
+    montar();
+
+    const novo = (await screen.findByText('Totem novo')).closest('tr')!;
+    expect(novo).toHaveTextContent('app 0.6.13+44');
+    const antigo = screen.getByText('Totem antigo').closest('tr')!;
+    expect(antigo).toHaveTextContent('impressora ok');
+    expect(antigo).not.toHaveTextContent('app ');
+  });
+
   it('cadastra um totem e mostra o código de 6 dígitos', async () => {
     server.use(
       http.get(`${API}/dispositivos`, () => HttpResponse.json([])),

@@ -94,6 +94,10 @@ class PaymentPrompt extends PaymentEvent {
 class PaymentStage extends PaymentEvent {
   const PaymentStage(this.stage);
   final String stage;
+
+  /// Desistindo da cobrança (o cliente cancelou, ou o tempo acabou). A resposta leva alguns
+  /// segundos: a tela tira o QR e a maquininha já aqui, para ninguém pagar no meio.
+  static const cancelando = 'cancelando';
 }
 
 /// O que o provider suporta (a UI adapta as opções ao que existe).
