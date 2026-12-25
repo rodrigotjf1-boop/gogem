@@ -88,7 +88,8 @@ backend com a mesma chave (idempotência). O JSON do pedido referencia SEMPRE
   ações: sincronizar cardápio · testar impressora · **REIMPRIMIR FILA**
   (drena com portão: sem papel ⇒ preserva) · enviar vendas agora · sair do
   modo kiosk (confirmação);
-- PIN provisionável: `--dart-define=GOGEM_ADMIN_PIN=xxxx` (default 4590);
+- Senha do painel: a que a loja define em Auto atendimentos (`SenhaDoPainel`; 5 erros travam a
+  porta). A de fábrica, `--dart-define=GOGEM_ADMIN_PIN=xxxx`, só vale enquanto não há a da loja;
 - Manifest launcher/HOME + provisionamento adb: ver `ANDROID-KIOSK.md`.
 
 ## Fatia 6 — venda idempotente no backend

@@ -7,7 +7,7 @@
 // que ele conta. O app, o Android e a instalação são de verdade. O primeiro passo que falhar para
 // tudo e deixa a foto da tela, o log do Android e os últimos sinais do totem.
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, join } from 'node:path';
@@ -28,6 +28,7 @@ const TELA = `${PACOTE}/.MainActivity`;
 const MENU_DE_FABRICA = 'com.android.launcher3/.uioverrides.QuickstepLauncher';
 const PORTA = 8787; // o mesmo de prova-montar-apks.sh
 const PIN = '1234'; // idem
+const SENHA_DA_LOJA = '480617';
 const TOKEN = 'token-da-prova';
 const TOOL = dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +38,9 @@ const api = {
   /** O que GET /kiosk/latest devolve. */
   versao: null,
   vez: { vez: true, motivo: null },
+  /** O `painel` da sincronização; sem ele, o totem fica com a senha que tem. */
+  painel: undefined,
+  sincronizacoes: 0,
   codigos: [],
   sinais: [],
   avisos: [],
@@ -94,7 +98,8 @@ const servidor = createServer((req, res) => {
         api.avisos.push(corpo);
         return responder(201, { ok: true });
       case 'GET /catalogo/publicado':
-        return responder(200, { atualizado: false });
+        api.sincronizacoes++;
+        return responder(200, { atualizado: false, painel: api.painel });
       default:
         return responder(404, { message: `a prova não tem ${rota}` });
     }
@@ -263,21 +268,30 @@ const sinalDa = (versao, modo) =>
 
 const tocarNoCanto = () => sh('for i in 1 2 3 4 5; do input tap 100 100; done');
 
-async function abrirPainel() {
+async function abrirPorta() {
   // Com o totem ainda abrindo, os toques se perdem.
   await esperar('a tela de descanso', 60, async () =>
     (await naTela().catch(() => [])).some((n) => n.texto.startsWith('TOQUE PARA PEDIR')),
   );
   await tocarNoCanto();
-  const teclas = await esperar('o teclado do PIN', 60, async () => {
+}
+
+/** Toca os números na porta do painel e espera o que tem de aparecer. */
+async function digitarNaPorta(senha, aparece) {
+  const teclas = await esperar('o teclado da porta', 60, async () => {
     const nos = await naTela().catch(() => []);
-    const achadas = [...PIN].map((d) => nos.find(comTexto(d)));
+    const achadas = [...senha].map((d) => nos.find(comTexto(d)));
     return achadas.every(Boolean) && achadas;
   });
   for (const t of teclas) await tocarNo(t);
-  await esperar('o painel do totem', 60, async () =>
-    (await naTela().catch(() => [])).some(comTexto('PAINEL DO TOTEM')),
+  await esperar(`"${aparece}"`, 60, async () =>
+    (await naTela().catch(() => [])).some(comTexto(aparece)),
   );
+}
+
+async function abrirPainel(senha = PIN) {
+  await abrirPorta();
+  await digitarNaPorta(senha, 'PAINEL DO TOTEM');
 }
 
 async function tocarNoPainel(texto) {
@@ -433,8 +447,28 @@ async function prova() {
     await cairEVoltar('o app quebrar', 48);
   });
 
+  await passo('a senha da loja chega na sincronização, e a de fábrica deixa de abrir', async () => {
+    const sal = randomBytes(16);
+    api.painel = {
+      senha: {
+        sal: sal.toString('base64'),
+        iteracoes: 2000,
+        resumo: pbkdf2Sync(SENHA_DA_LOJA, sal, 2000, 32, 'sha256').toString('base64'),
+      },
+    };
+    const jaFeitas = api.sincronizacoes;
+    await esperar('a sincronização', 90, () => api.sincronizacoes > jaFeitas);
+    await dormir(2000);
+    await abrirPorta();
+    await digitarNaPorta(PIN.padEnd(SENHA_DA_LOJA.length, '0'), 'Senha errada');
+    await foto('senha-errada');
+    await digitarNaPorta(SENHA_DA_LOJA, 'PAINEL DO TOTEM');
+    conferir(true, 'a de fábrica foi recusada, e a da loja abriu o painel');
+    await tocar('o botão VOLTAR AO TOTEM', comTexto('VOLTAR AO TOTEM'));
+  });
+
   await passo('a manutenção solta a tela, e o botão Início prende de novo', async () => {
-    await abrirPainel();
+    await abrirPainel(SENHA_DA_LOJA);
     await foto('painel');
     await tocarNoPainel('SAIR DO MODO KIOSK (manutenção)');
     await tocar('o botão SAIR', comTexto('SAIR'));

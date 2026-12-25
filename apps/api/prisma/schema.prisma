@@ -56,6 +56,7 @@ model Tenant {
   integracoes         Integracao[]
   cardapios           Cardapio[]
   aparencia           Aparencia?
+  senhaDoPainel       SenhaDoPainel?
   pixCharges          PixCharge[]
   pointPayments       PointPayment[]
   pointJournal        PointJournal[]
@@ -395,6 +396,21 @@ model Aparencia {
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
   @@map("aparencias")
+}
+
+// A senha que abre o painel do totem, definida pela loja em Auto atendimentos. Só o resumo: quem
+// confere é o totem, sem internet, com o que recebeu na sincronização. Uma por empresa.
+model SenhaDoPainel {
+  id         String   @id @default(uuid())
+  tenantId   String   @unique
+  sal        String // base64
+  iteracoes  Int
+  resumo     String // base64 do PBKDF2-HMAC-SHA256
+  definidaEm DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("senhas_do_painel")
 }
 
 // App parceiro do modo Open Delivery (GoGeM como PROVEDOR): terceiros integram-se

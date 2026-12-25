@@ -150,11 +150,14 @@ class CatalogSyncNotifier extends Notifier<SyncState> {
         case MenuJaAtualizado(
             :final aparenciaJson,
             :final fiscalJson,
-            :final disponibilidadeJson
+            :final disponibilidadeJson,
+            :final painelJson
           ):
-          // Aparência, fiscal e disponibilidade são LIVE: persistem mesmo sem catálogo novo.
+          // Aparência, fiscal, disponibilidade e senha do painel são LIVE: persistem mesmo
+          // sem catálogo novo.
           await repo.salvarAparencia(aparenciaJson);
           await repo.salvarFiscal(fiscalJson);
+          await repo.salvarPainel(painelJson);
           final mudou = await repo.salvarDisponibilidade(disponibilidadeJson);
           _falhasSeguidas = 0;
           state = state.copyWith(
@@ -167,11 +170,13 @@ class CatalogSyncNotifier extends Notifier<SyncState> {
             :final snapshot,
             :final aparenciaJson,
             :final fiscalJson,
-            :final disponibilidadeJson
+            :final disponibilidadeJson,
+            :final painelJson
           ):
           await repo.salvarSnapshot(body);
           await repo.salvarAparencia(aparenciaJson);
           await repo.salvarFiscal(fiscalJson);
+          await repo.salvarPainel(painelJson);
           final mudou = await repo.salvarDisponibilidade(disponibilidadeJson);
           _falhasSeguidas = 0;
           state = state.copyWith(
