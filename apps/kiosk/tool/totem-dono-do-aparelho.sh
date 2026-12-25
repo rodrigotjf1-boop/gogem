@@ -40,6 +40,10 @@ versao() { no dumpsys package "$PACOTE" | grep -o 'versionCode=[0-9]*' | head -1
 
 dono_atual() { no dumpsys device_policy | grep -A4 'Device Owner:' | grep -o 'package=[A-Za-z0-9_.]*' | head -1 | cut -d= -f2; }
 
+# Conta em vez de `grep -q`, que sai no primeiro achado: quem ainda escreve no cano é interrompido e,
+# com pipefail, o que foi achado vira "não achei" de vez em quando (ERR-088).
+tem() { [ "$(grep -ac -- "$1")" != 0 ]; }
+
 # Fechar o app com a tela fixada deixa a trava presa, e nada mais abre (erro 101). O primeiro
 # pedido às vezes responde que não há trava e não solta (ERR-042).
 soltar() {
@@ -55,7 +59,7 @@ soltar() {
 [ -f "$APK" ] || parar "não achei o arquivo $APK."
 if command -v cygpath > /dev/null; then APK="$(cygpath -m "$APK")"; fi
 # O APK de teste e o da Google Play não têm o dono do aparelho (preparar-android.sh).
-unzip -p "$APK" AndroidManifest.xml | tr -d '\000' | grep -aq DonoDoAparelho ||
+unzip -p "$APK" AndroidManifest.xml | tr -d '\000' | tem DonoDoAparelho ||
   parar "este APK não é o do totem da loja (falta o dono do aparelho). Use o build-apk.yml, perfil producao, versão 0.6.14 ou mais nova."
 
 if [[ "$S" =~ ^[0-9]+(\.[0-9]+){3}(:[0-9]+)?$ ]]; then
@@ -76,7 +80,7 @@ if [ -n "$dono" ] && [ "$dono" != "$PACOTE" ]; then
 fi
 if [ -z "$dono" ]; then
   # O que o Android exige para aceitar um dono com o aparelho já em uso.
-  no pm list features | grep -q 'android.software.device_admin' ||
+  no pm list features | tem android.software.device_admin ||
     parar "este Android não aceita um dono do aparelho (falta o recurso device_admin)."
   [ "$(no pm list users | grep -c 'UserInfo{')" = 1 ] ||
     parar "o aparelho tem mais de um usuário do Android: deixe só o principal."
