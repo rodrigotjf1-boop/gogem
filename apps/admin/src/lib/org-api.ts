@@ -62,6 +62,14 @@ export async function orgPost<T, B = unknown>(
   return data;
 }
 
+export async function orgPatch<T, B = unknown>(
+  url: string,
+  body?: B,
+): Promise<T> {
+  const { data } = await orgApi.patch<T>(url, body);
+  return data;
+}
+
 /**
  * POST com um token próprio no lugar da sessão: o token do CADASTRO do segundo
  * fator (AG0, A22), que só `auth/mfa/iniciar` e `auth/mfa/confirmar` aceitam.

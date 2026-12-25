@@ -28,6 +28,7 @@ export const TENANT_SCOPED_MODELS = new Set([
   'PointPayment',
   'PointJournal',
   'PagamentoConferencia',
+  'AtualizacaoTotem',
   'CatalogoConflito',
   'TelemetriaEvento',
   'Auditoria',

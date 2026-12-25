@@ -64,58 +64,10 @@ jobs:
         # mipmaps + adaptive icon. Sobrescreve o ícone padrão do flutter create.
         run: dart run flutter_launcher_icons
 
-      - name: Permitir internet + impressora USB (release)
-        run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          if ! grep -q 'android.permission.INTERNET' "$MANIFEST"; then
-            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' "$MANIFEST"
-          fi
-          if ! grep -q 'USB_DEVICE_ATTACHED' "$MANIFEST"; then
-            sed -i 's#</activity>#    <intent-filter>\n                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/>\n            </intent-filter>\n            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/device_filter"/>\n        </activity>#' "$MANIFEST"
-          fi
-          mkdir -p android/app/src/main/res/xml
-          printf '%s\n' '<resources><usb-device vendor-id="1208"/></resources>' \
-            > android/app/src/main/res/xml/device_filter.xml
-
-      # O GoGeM é a TELA INICIAL do totem (HOME), igual ao build-apk.yml
-      # (ERR-046): abre sozinho ao ligar e volta depois de um travamento.
-      - name: GoGeM como tela inicial do totem
-        run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          if ! grep -q 'android.intent.category.HOME' "$MANIFEST"; then
-            sed -i 's#<category android:name="android.intent.category.LAUNCHER"/>#<category android:name="android.intent.category.LAUNCHER"/>\n                <category android:name="android.intent.category.HOME"/>\n                <category android:name="android.intent.category.DEFAULT"/>#' "$MANIFEST"
-          fi
-          if ! grep -q 'android.intent.category.HOME' "$MANIFEST"; then
-            echo "::error::Não achei a categoria LAUNCHER no manifesto gerado — o GoGeM não viraria a tela inicial do totem."
-            exit 1
-          fi
-          grep -nE 'category\.(LAUNCHER|HOME|DEFAULT)' "$MANIFEST"
-
-      - name: Instalar MainActivity + plugin USB
-        run: |
-          DEST=android/app/src/main/kotlin/br/com/dms/gogem_kiosk
-          mkdir -p "$DEST"
-          cp tool/kiosk_mainactivity.kt "$DEST/MainActivity.kt"
-          cp tool/kiosk_usbprinter.kt "$DEST/UsbPrinterPlugin.kt"
-
-      # A Play proíbe o app de se atualizar por fora dela e só aceita a permissão
-      # REQUEST_INSTALL_PACKAGES para quem INSTALA outros apps como função principal
-      # (ERR-058). No pacote da Play a atualização é a da loja (GOGEM_SELF_UPDATE=false),
-      # então a permissão sai — com tools:node="remove", que vence também a de
-      # qualquer plugin na mescla do manifesto. O APK de instalação direta (build-apk)
-      # continua com ela: é por onde o atualizador próprio instala.
-      - name: Tirar a permissão de instalar pacotes (só no pacote da Play)
-        run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          if ! grep -q 'xmlns:tools=' "$MANIFEST"; then
-            sed -i 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android"#<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"#' "$MANIFEST"
-          fi
-          sed -i 's#<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>#<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"/>#' "$MANIFEST"
-          if ! grep -q 'REQUEST_INSTALL_PACKAGES" tools:node="remove"' "$MANIFEST"; then
-            echo "::error::Não consegui marcar a REQUEST_INSTALL_PACKAGES para sair do pacote da Play (ERR-058)."
-            exit 1
-          fi
-          grep -n 'REQUEST_INSTALL_PACKAGES\|xmlns:tools' "$MANIFEST"
+      # Manifesto, tela inicial e canais nativos, sem a permissão de instalar pacotes (ERR-058): o
+      # mesmo script do build-apk.yml, no perfil da Play.
+      - name: Preparar o Android (tela inicial, canais nativos)
+        run: bash tool/preparar-android.sh play
 
       # Assinatura: decodifica o keystore do secret e injeta o signingConfig no
       # build.gradle.kts gerado (release passa a assinar com o upload key).
@@ -196,6 +148,11 @@ jobs:
             exit 1
           fi
           echo "ok: sem REQUEST_INSTALL_PACKAGES"
+          if grep -aq 'DonoDoAparelho' manifesto.pb; then
+            echo "::error::O AAB da Play declara o dono do aparelho: ele é só do APK da loja."
+            exit 1
+          fi
+          echo "ok: sem o dono do aparelho"
 
       - name: Publicar AAB como artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

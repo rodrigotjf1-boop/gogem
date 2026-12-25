@@ -82,55 +82,17 @@ jobs:
       - name: Gerar projeto Android
         run: flutter create --platforms=android --org br.com.dms .
 
-      # `flutter create` NÃO declara INTERNET no manifesto principal (só nos de
-      # debug/profile). Sem isso o APK de release não alcança a API. Injeta a
-      # permissão como filha de <manifest>, antes de <application>. E declara o
-      # intent-filter USB_DEVICE_ATTACHED + meta-data (device_filter) DENTRO da
-      # <activity>, para o Android conceder a permissão da Epson ao plugar.
-      - name: Permitir internet + impressora USB (release)
+      # Manifesto, tela inicial, dono do aparelho e canais nativos (o que cada perfil leva está no
+      # script, o mesmo da Play e da prova no emulador).
+      - name: Preparar o Android (tela inicial, dono do aparelho, canais nativos)
+        env:
+          PERFIL: ${{ inputs.perfil }}
         run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          if ! grep -q 'android.permission.INTERNET' "$MANIFEST"; then
-            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' "$MANIFEST"
+          if [ "$PERFIL" = "producao" ]; then
+            bash tool/preparar-android.sh totem
+          else
+            bash tool/preparar-android.sh teste
           fi
-          if ! grep -q 'USB_DEVICE_ATTACHED' "$MANIFEST"; then
-            sed -i 's#</activity>#    <intent-filter>\n                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"/>\n            </intent-filter>\n            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/device_filter"/>\n        </activity>#' "$MANIFEST"
-          fi
-          mkdir -p android/app/src/main/res/xml
-          printf '%s\n' '<resources><usb-device vendor-id="1208"/></resources>' \
-            > android/app/src/main/res/xml/device_filter.xml
-          grep -nE 'INTERNET|USB_DEVICE_ATTACHED' "$MANIFEST"
-
-      # O totem abre o GoGeM sozinho ao ligar e volta para ele depois de um
-      # travamento: o app é a TELA INICIAL do Android (HOME), como manda o
-      # ANDROID-KIOSK.md (ERR-046 — sem isso, quem abria ao ligar era o
-      # Gototem). Só no perfil producao: no celular de teste seria trocar a
-      # tela inicial do aparelho da pessoa. Na instalação, definir o GoGeM
-      # como tela inicial: cmd package set-home-activity (ver ANDROID-KIOSK.md).
-      - name: GoGeM como tela inicial do totem (produção)
-        if: ${{ inputs.perfil == 'producao' }}
-        run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          if ! grep -q 'android.intent.category.HOME' "$MANIFEST"; then
-            sed -i 's#<category android:name="android.intent.category.LAUNCHER"/>#<category android:name="android.intent.category.LAUNCHER"/>\n                <category android:name="android.intent.category.HOME"/>\n                <category android:name="android.intent.category.DEFAULT"/>#' "$MANIFEST"
-          fi
-          if ! grep -q 'android.intent.category.HOME' "$MANIFEST"; then
-            echo "::error::Não achei a categoria LAUNCHER no manifesto gerado — o GoGeM não viraria a tela inicial do totem."
-            exit 1
-          fi
-          grep -nE 'category\.(LAUNCHER|HOME|DEFAULT)' "$MANIFEST"
-
-      # Canais nativos: substitui o MainActivity gerado pelo de tool/, a única
-      # fonte (quiosque, atualizador, TEF), e registra o UsbPrinterPlugin (canal
-      # 'gogem/usb_printer'). Caminho segue --org br.com.dms + gogem_kiosk
-      # (= br.com.dms.gogem_kiosk, o MESMO package do campo — atualiza no lugar).
-      - name: Instalar MainActivity + plugin USB
-        run: |
-          DEST=android/app/src/main/kotlin/br/com/dms/gogem_kiosk
-          mkdir -p "$DEST"
-          cp tool/kiosk_mainactivity.kt "$DEST/MainActivity.kt"
-          cp tool/kiosk_usbprinter.kt "$DEST/UsbPrinterPlugin.kt"
-          echo "MainActivity + UsbPrinterPlugin instalados em $DEST"
 
       # Assinatura com a CHAVE DO GOGEM (a mesma do build-play-aab.yml). Sem
       # isto o Flutter assina o release com a chave de DEPURAÇÃO, que o runner
@@ -223,6 +185,34 @@ jobs:
             fi
             echo "ok: $CANAL"
           done
+
+      # Portão: a peça do dono do aparelho só no APK da loja. Sem ela, o totem que já é dono recusa a
+      # versão (e perderia o papel, se instalasse); no de teste, que aprova o cartão sozinho, ela
+      # deixaria um totem da loja aceitar o arquivo errado.
+      - name: Conferir o dono do aparelho no APK
+        env:
+          PERFIL: ${{ inputs.perfil }}
+        run: |
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml \
+            build/app/outputs/flutter-apk/app-release.apk > manifesto.txt
+          grep -q 'android.permission.INTERNET' manifesto.txt || {
+            echo "::error::Não li o manifesto do APK."
+            exit 1
+          }
+          if [ "$PERFIL" = "producao" ]; then
+            grep -q 'br.com.dms.gogem_kiosk.DonoDoAparelho' manifesto.txt || {
+              echo "::error::APK da loja sem o DonoDoAparelho: o totem não atualizaria sozinho."
+              exit 1
+            }
+            echo "ok: o APK da loja pode ser o dono do aparelho"
+          else
+            if grep -q 'DonoDoAparelho' manifesto.txt; then
+              echo "::error::APK de teste com o DonoDoAparelho: um totem da loja o aceitaria."
+              exit 1
+            fi
+            echo "ok: o APK de teste não passa por APK da loja"
+          fi
 
       - name: Publicar APK universal como artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

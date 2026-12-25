@@ -3,14 +3,47 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:gogem_escpos/escpos.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../../core/config/app_config.dart';
 import '../../core/kiosk/kiosk_service.dart';
 import '../../core/theme/gogem_theme.dart';
 import '../../data/catalog/catalog_sync.dart';
+import '../../data/update/atualizacao.dart';
 import '../../data/update/updater.dart';
 import '../../domain/order/venda_sync.dart';
 import '../../printing/fila_impressao.dart';
 import '../../printing/printer_providers.dart';
+
+/// Em que pé está a atualização, numa linha do painel.
+@visibleForTesting
+String fraseDaAtualizacao(Atualizacao a) {
+  final modo = a.modo;
+  if (modo == null) return 'conferindo';
+  if (modo == ModoInstalacao.play) return 'pela Google Play';
+  if (modo == ModoInstalacao.indisponivel) return 'não atualiza pelo app';
+  final nova = a.nova;
+  if (nova == null) {
+    return switch (modo) {
+      ModoInstalacao.silencioso => 'em dia · atualiza sozinho',
+      ModoInstalacao.confirmacao => 'em dia · pede um toque para atualizar',
+      _ => 'em dia · falta liberar "instalar apps desconhecidos"',
+    };
+  }
+  final detalhe = a.detalhe;
+  final situacao = switch (a.situacao) {
+    SituacaoDaAtualizacao.baixando => 'baixando',
+    SituacaoDaAtualizacao.instalando => 'instalando',
+    SituacaoDaAtualizacao.falhou => 'não entrou: ${detalhe ?? 'sem motivo'}',
+    SituacaoDaAtualizacao.pronta when detalhe != null => 'pronta · $detalhe',
+    SituacaoDaAtualizacao.pronta => modo == ModoInstalacao.silencioso
+        ? 'pronta · entra com o totem parado'
+        : 'pronta · toque em ATUALIZAR O APP',
+    _ => modo == ModoInstalacao.semPermissao
+        ? 'falta liberar "instalar apps desconhecidos"'
+        : 'baixa com o totem parado',
+  };
+  return '${nova.versionName}: $situacao';
+}
 
 /// Painel administrativo (F5) — acessível só via PIN embaralhado.
 /// Paridade+ com o baseline do mercado: diagnósticos, sync, teste de
@@ -25,6 +58,7 @@ class AdminPanelScreen extends ConsumerStatefulWidget {
 class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> {
   String? _ocupado;
   int _filaImpressao = 0;
+  String _versao = '-';
 
   @override
   void initState() {
@@ -33,6 +67,14 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> {
   }
 
   Future<void> _refrescar() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (mounted) {
+        setState(() => _versao = '${info.version} (${info.buildNumber})');
+      }
+    } catch (_) {
+      // sem a versão, o resto do painel segue
+    }
     try {
       final fila = await ref.read(filaImpressaoProvider.future);
       final n = await fila.pendentes();
@@ -88,6 +130,60 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> {
     return '$ok cupom(ns) reimpressos';
   }
 
+  Future<bool> _confirmar(
+      {required String titulo,
+      required String texto,
+      required String botao,
+      required Key chave}) async {
+    final sim = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        backgroundColor: GogemColors.panel,
+        title: Text(titulo),
+        content: Text(texto),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dctx, false),
+              child: const Text('CANCELAR')),
+          FilledButton(
+              key: chave,
+              onPressed: () => Navigator.pop(dctx, true),
+              child: Text(botao)),
+        ],
+      ),
+    );
+    return sim ?? false;
+  }
+
+  Future<void> _manutencao() async {
+    final sim = await _confirmar(
+        titulo: 'Sair do modo kiosk?',
+        texto: 'A tela é liberada para mexer no aparelho (rede, som, '
+            'impressora). Para voltar ao totem, toque em Início ou abra o '
+            'GoGeM.',
+        botao: 'SAIR',
+        chave: const ValueKey('confirmar-sair'));
+    // O app que não é a tela inicial fecha, como antes.
+    if (sim && !await KioskService.manutencao()) await SystemNavigator.pop();
+  }
+
+  Future<void> _devolver() async {
+    final sim = await _confirmar(
+        titulo: 'Devolver o aparelho?',
+        texto: 'O GoGeM deixa de ser o dono do aparelho: volta a pedir um '
+            'toque para atualizar, a tela pode ser destravada e o app pode '
+            'ser desinstalado. Para ele voltar a atualizar sozinho, só com o '
+            'aparelho ligado a um computador.',
+        botao: 'DEVOLVER',
+        chave: const ValueKey('confirmar-devolver'));
+    if (!sim) return;
+    await _acao('Devolver o aparelho', () async {
+      final devolvido = await KioskService.devolver();
+      await ref.read(atualizacaoProvider.notifier).lerModo();
+      return devolvido ? 'feito' : 'o Android não deixou';
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -95,6 +191,7 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> {
     final cat = ref.watch(catalogSyncProvider);
     final vendas = ref.watch(vendaSyncProvider);
     final cfg = ref.watch(appConfigProvider);
+    final atualizacao = ref.watch(atualizacaoProvider);
     return Scaffold(
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
@@ -122,6 +219,11 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> {
           _Info('Fila de reimpressão', '$_filaImpressao',
               alerta: _filaImpressao > 0, key: const ValueKey('info-fila')),
           _Info('API', cfg.apiUrl),
+          _Info('App', _versao),
+          _Info('Atualização', fraseDaAtualizacao(atualizacao),
+              alerta: atualizacao.situacao == SituacaoDaAtualizacao.falhou ||
+                  atualizacao.modo == ModoInstalacao.semPermissao,
+              key: const ValueKey('info-atualizacao')),
           const SizedBox(height: 24),
           _Botao('SINCRONIZAR CARDÁPIO', _ocupado,
               key: const ValueKey('acao-sync'),
@@ -145,38 +247,15 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> {
           _Botao('ATUALIZAR O APP', _ocupado,
               key: const ValueKey('acao-atualizar-app'),
               onTap: () => _acao('Atualização',
-                  () => ref.read(updaterProvider).atualizarAgora())),
+                  () => ref.read(atualizacaoProvider.notifier).atualizarAgora())),
           const SizedBox(height: 24),
-          OutlinedButton(
-            key: const ValueKey('sair-kiosk'),
-            style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(64),
-                side: const BorderSide(color: GogemColors.heat),
-                foregroundColor: GogemColors.heat),
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (dctx) => AlertDialog(
-                backgroundColor: GogemColors.panel,
-                title: const Text('Sair do modo kiosk?'),
-                content: const Text(
-                    'O aplicativo será fechado para manutenção do sistema.'),
-                actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(dctx),
-                      child: const Text('CANCELAR')),
-                  FilledButton(
-                      key: const ValueKey('confirmar-sair'),
-                      onPressed: () async {
-                        // Libera o modo quiosque ANTES de fechar (manutenção).
-                        await KioskService.sair();
-                        await SystemNavigator.pop();
-                      },
-                      child: const Text('SAIR')),
-                ],
-              ),
-            ),
-            child: const Text('SAIR DO MODO KIOSK (manutenção)'),
-          ),
+          _BotaoDeSaida('SAIR DO MODO KIOSK (manutenção)',
+              key: const ValueKey('sair-kiosk'), onTap: _manutencao),
+          if (atualizacao.modo == ModoInstalacao.silencioso) ...[
+            const SizedBox(height: 12),
+            _BotaoDeSaida('DEVOLVER O APARELHO (deixa de atualizar sozinho)',
+                key: const ValueKey('devolver-aparelho'), onTap: _devolver),
+          ],
         ]),
       ),
     );
@@ -199,15 +278,33 @@ class _Info extends StatelessWidget {
               color: alerta ? GogemColors.cheese : GogemColors.line),
         ),
         child: Row(children: [
+          Text(rotulo,
+              style: const TextStyle(color: GogemColors.inkDim, fontSize: 15)),
+          const SizedBox(width: 16),
           Expanded(
-              child: Text(rotulo,
-                  style: const TextStyle(color: GogemColors.inkDim, fontSize: 15))),
-          Text(valor,
-              style: TextStyle(
-                  fontFamily: 'Tektur',
-                  fontSize: 15,
-                  color: alerta ? GogemColors.cheese : GogemColors.ink)),
+            child: Text(valor,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                    fontFamily: 'Tektur',
+                    fontSize: 15,
+                    color: alerta ? GogemColors.cheese : GogemColors.ink)),
+          ),
         ]),
+      );
+}
+
+class _BotaoDeSaida extends StatelessWidget {
+  const _BotaoDeSaida(this.rotulo, {required this.onTap, super.key});
+  final String rotulo;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => OutlinedButton(
+        style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(64),
+            side: const BorderSide(color: GogemColors.heat),
+            foregroundColor: GogemColors.heat),
+        onPressed: onTap,
+        child: Text(rotulo, textAlign: TextAlign.center),
       );
 }
 

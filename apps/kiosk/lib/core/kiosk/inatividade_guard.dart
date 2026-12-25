@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/order/cart.dart';
+import 'uso_do_totem.dart';
 
 /// Desde quando há uma VENDA em andamento (cobrança na maquininha/PIX, confirmação com o
 /// servidor, emissão da nota, impressão). `null` = nenhuma.
@@ -15,6 +16,9 @@ final vendaEmAndamentoDesdeProvider = StateProvider<DateTime?>((ref) => null);
 /// Teto da suspensão: PIX (5 min) + confirmação (45 s) + folga. Se a marca ficar presa
 /// (tela descartada sem limpá-la), o totem não fica para sempre fora do descanso.
 const tetoVendaEmAndamento = Duration(minutes: 8);
+
+bool haVendaEmAndamento(DateTime? desde, DateTime agora) =>
+    desde != null && agora.difference(desde) < tetoVendaEmAndamento;
 
 /// Sem toque por este tempo no meio de um pedido, aparece o aviso com a contagem.
 const limiteDeInatividade = Duration(minutes: 1);
@@ -95,11 +99,8 @@ class _InatividadeGuardState extends ConsumerState<InatividadeGuard> {
     if (_restante != null && mounted) setState(() => _restante = null);
   }
 
-  bool get _vendaEmAndamento {
-    final desde = ref.read(vendaEmAndamentoDesdeProvider);
-    return desde != null &&
-        widget.agora().difference(desde) < tetoVendaEmAndamento;
-  }
+  bool get _vendaEmAndamento => haVendaEmAndamento(
+      ref.read(vendaEmAndamentoDesdeProvider), widget.agora());
 
   void _expirou() {
     if (_vendaEmAndamento) {
@@ -152,7 +153,10 @@ class _InatividadeGuardState extends ConsumerState<InatividadeGuard> {
     final restante = _restante;
     return Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _reset(),
+      onPointerDown: (_) {
+        ref.read(usoDoTotemProvider).tocou();
+        _reset();
+      },
       child: Stack(children: [
         widget.child,
         if (restante != null)

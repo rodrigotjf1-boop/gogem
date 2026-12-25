@@ -16,7 +16,13 @@ export type Linha = Record<string, any>;
 
 const TABELAS: Record<
   string,
-  { modelo: Prisma.ModelName; unica?: string[]; padrao: () => Linha }
+  {
+    modelo: Prisma.ModelName;
+    unica?: string[];
+    /** Índice único parcial: linhas com a mesma chave não convivem (`undefined` = fora dele). */
+    parcial?: (l: Linha) => string | undefined;
+    padrao: () => Linha;
+  }
 > = {
   pedido: {
     modelo: 'Pedido',
@@ -89,6 +95,26 @@ const TABELAS: Record<
   integracao: {
     modelo: 'Integracao',
     padrao: () => ({ unidadeId: null, ativo: true, config: {} }),
+  },
+  kioskRelease: {
+    modelo: 'KioskRelease',
+    unica: ['versionCode'],
+    padrao: () => ({ notas: null, obrigatorio: false, ativo: true }),
+  },
+  atualizacaoTotem: {
+    modelo: 'AtualizacaoTotem',
+    unica: ['dispositivoId', 'versionCode'],
+    parcial: (l) =>
+      l.situacao === 'instalando'
+        ? `${l.tenantId} ${l.versionCode}`
+        : undefined,
+    padrao: () => ({
+      tentativas: 0,
+      autorizadaEm: null,
+      instaladaEm: null,
+      aprovadaEm: null,
+      detalhe: null,
+    }),
   },
 };
 
@@ -163,8 +189,21 @@ export function bancoFalso() {
   const linhas: Record<string, Linha[]> = {};
 
   const executar = (tabela: string, acao: string, args: Linha): unknown => {
-    const { unica, padrao } = TABELAS[tabela];
+    const { unica, parcial, padrao } = TABELAS[tabela];
     const todas = linhas[tabela];
+    const conferirParcial = (l: Linha, resto: Linha[]) => {
+      const chave = parcial?.(l);
+      if (chave && resto.some((o) => parcial?.(o) === chave)) throw jaExiste();
+    };
+    const mudar = (l: Linha, data: Linha) => {
+      const depois = { ...l };
+      mesclar(depois, data);
+      conferirParcial(
+        depois,
+        todas.filter((o) => o !== l),
+      );
+      Object.assign(l, depois);
+    };
     const achadas = () => {
       const r = todas.filter((l) => casa(l, args.where));
       const [campo, sentido] = Object.entries(args.orderBy ?? {})[0] ?? [];
@@ -178,6 +217,11 @@ export function bancoFalso() {
       return args.take ? r.slice(0, args.take) : r;
     };
     switch (acao) {
+      case 'upsert':
+        return achadas().length
+          ? executar(tabela, 'update', { ...args, data: args.update })
+          : executar(tabela, 'create', { ...args, data: args.create });
+      case 'findUnique':
       case 'findFirst': {
         const l = achadas()[0];
         return l ? escolher(l, args.select) : null;
@@ -194,18 +238,19 @@ export function bancoFalso() {
         if (unica && todas.some((l) => unica.every((u) => l[u] === nova[u]))) {
           throw jaExiste();
         }
+        conferirParcial(nova, todas);
         todas.push(nova);
         return escolher(nova, args.select);
       }
       case 'update': {
         const l = achadas()[0];
         if (!l) throw new Error(`banco-falso: ${tabela} sem a linha do update`);
-        mesclar(l, args.data);
+        mudar(l, args.data);
         return escolher(l, args.select);
       }
       case 'updateMany': {
         const r = achadas();
-        r.forEach((l) => mesclar(l, args.data));
+        r.forEach((l) => mudar(l, args.data));
         return { count: r.length };
       }
       default:
@@ -217,27 +262,33 @@ export function bancoFalso() {
   for (const [tabela, { modelo }] of Object.entries(TABELAS)) {
     linhas[tabela] = [];
     prisma[tabela] = Object.fromEntries(
-      ['findFirst', 'findMany', 'create', 'update', 'updateMany'].map(
-        (acao) => [
-          acao,
-          (args: Linha = {}) =>
-            preguicosa(async () =>
-              tenantScopeMiddleware(
-                {
-                  model: modelo,
-                  action: acao as Prisma.PrismaAction,
-                  args: { ...args },
-                  dataPath: [],
-                  runInTransaction: false,
-                },
-                (p) =>
-                  Promise.resolve().then(() =>
-                    executar(tabela, p.action, p.args as Linha),
-                  ),
-              ),
+      [
+        'findFirst',
+        'findUnique',
+        'findMany',
+        'create',
+        'update',
+        'updateMany',
+        'upsert',
+      ].map((acao) => [
+        acao,
+        (args: Linha = {}) =>
+          preguicosa(async () =>
+            tenantScopeMiddleware(
+              {
+                model: modelo,
+                action: acao as Prisma.PrismaAction,
+                args: { ...args },
+                dataPath: [],
+                runInTransaction: false,
+              },
+              (p) =>
+                Promise.resolve().then(() =>
+                  executar(tabela, p.action, p.args as Linha),
+                ),
             ),
-        ],
-      ),
+          ),
+      ]),
     );
   }
 

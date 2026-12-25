@@ -10,9 +10,10 @@ import 'core/telemetria/telemetria_reporter.dart';
 import 'core/theme/gogem_theme.dart';
 import 'data/catalog/aparencia.dart';
 import 'data/catalog/catalog_sync.dart';
-import 'data/update/updater.dart';
+import 'data/update/atualizacao.dart';
 import 'domain/order/venda_sync.dart';
 import 'features/templates/kiosk_template.dart';
+import 'widgets/atualizando_o_totem.dart';
 
 class GogemKioskApp extends ConsumerStatefulWidget {
   const GogemKioskApp({super.key, this.iniciarSync = true});
@@ -41,8 +42,8 @@ class _GogemKioskAppState extends ConsumerState<GogemKioskApp> {
         // Reporter de erros → Distribuição. Expõe a instância pros handlers
         // globais (main) que rodam fora do ProviderScope.
         TelemetriaReporter.instance = ref.read(telemetriaReporterProvider);
-        // Atualização ao ligar: só depois de o token carregar (a consulta saía
-        // sem ele e voltava 401 — ERR-050) e só se o totem está pareado.
+        // A atualização do app começa depois de o token carregar (a consulta saía
+        // sem ele e voltava 401 — ERR-050); ela mesma confere se o totem está pareado.
         tokenCarregado.then((_) {
           if (!mounted) return;
           final pareamento = ref.read(deviceTokenProvider);
@@ -55,13 +56,12 @@ class _GogemKioskAppState extends ConsumerState<GogemKioskApp> {
               demonstracao: pareamento.demonstracao)) {
             KioskService.entrar();
           }
-          if (!pareamento.pareado) return;
-          ref.read(updaterProvider).verificarObrigatorio(
-              ocioso: () =>
+          ref.read(atualizacaoProvider.notifier).iniciar(
+              noDescanso: () =>
                   router.routerDelegate.currentConfiguration.uri.path ==
                   '/descanso');
         }, onError: (Object e) {
-          debugPrint('[updater] sem token: $e');
+          debugPrint('[atualizacao] sem token: $e');
           // Sem ler o pareamento, fica como sempre foi: o totem da loja não destrava.
           if (travaDeQuiosqueLigada) KioskService.entrar();
         });
@@ -89,7 +89,8 @@ class _GogemKioskAppState extends ConsumerState<GogemKioskApp> {
               aoExpirar: () => router.go('/descanso'),
               deveAvisar: () => rotaComAvisoDeInatividade(
                   router.routerDelegate.currentConfiguration.uri.path),
-              child: child ?? const SizedBox.shrink())
+              child: AtualizandoOTotem(
+                  child: child ?? const SizedBox.shrink()))
           : null,
     );
   }

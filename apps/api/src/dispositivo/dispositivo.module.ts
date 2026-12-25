@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { KioskReleaseModule } from '../kiosk-release/kiosk-release.module';
 import { DispositivoController } from './dispositivo.controller';
 import { DispositivoDeviceController } from './dispositivo-device.controller';
 import { DispositivoPublicoController } from './dispositivo-publico.controller';
@@ -10,6 +11,7 @@ import { DispositivoService } from './dispositivo.service';
  * PrismaModule global.
  */
 @Module({
+  imports: [KioskReleaseModule],
   controllers: [
     DispositivoController,
     DispositivoDeviceController,

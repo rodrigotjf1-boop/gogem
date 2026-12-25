@@ -1,0 +1,70 @@
+{
+  "sobre": "O sinal de vida do totem (POST /dispositivos/heartbeat) e a resposta. Os dois lados conferem por este arquivo: apps/kiosk/test/sinal_do_totem_test.dart (o que o totem manda) e apps/api/test/atualizacao-totem.spec.ts (o que a API aceita e devolve).",
+  "sinais": [
+    {
+      "caso": "antes de perguntar ao Android",
+      "corpo": {
+        "filaImpressao": 0,
+        "impressoraOk": true,
+        "papelAcabando": false,
+        "appVersao": "0.6.14+45"
+      }
+    },
+    {
+      "caso": "em dia",
+      "corpo": {
+        "filaImpressao": 0,
+        "impressoraOk": true,
+        "papelAcabando": false,
+        "appVersao": "0.6.14+45",
+        "atualizacao": {
+          "modo": "silencioso",
+          "situacao": "em_dia",
+          "ligadoHaSeg": 700,
+          "vendeu": true
+        }
+      }
+    },
+    {
+      "caso": "pede a vez",
+      "corpo": {
+        "filaImpressao": 0,
+        "impressoraOk": true,
+        "papelAcabando": false,
+        "appVersao": "0.6.14+45",
+        "atualizacao": {
+          "modo": "silencioso",
+          "situacao": "pronta",
+          "ligadoHaSeg": 700,
+          "versionCode": 46,
+          "pedeVez": true,
+          "vendeu": false
+        }
+      }
+    },
+    {
+      "caso": "não entrou",
+      "corpo": {
+        "filaImpressao": 0,
+        "impressoraOk": true,
+        "papelAcabando": false,
+        "appVersao": "0.6.14+45",
+        "atualizacao": {
+          "modo": "confirmacao",
+          "situacao": "falhou",
+          "ligadoHaSeg": 700,
+          "versionCode": 46,
+          "detalhe": "o arquivo baixado não confere com o publicado",
+          "vendeu": false
+        }
+      }
+    }
+  ],
+  "respostas": {
+    "com a vez": { "ok": true, "atualizacao": { "vez": true, "motivo": null } },
+    "sem a vez": {
+      "ok": true,
+      "atualizacao": { "vez": false, "motivo": "outro totem está atualizando" }
+    }
+  }
+}

@@ -39,10 +39,31 @@ class KioskService {
     }
   }
 
-  /// Sai do modo quiosque (libera a tela) — usado na saída de manutenção.
+  /// Libera a tela (o totem deixou de ser de uma loja).
   static Future<void> sair() async {
     try {
       await _canal.invokeMethod<void>('sair');
     } catch (_) {}
+  }
+
+  /// Libera a tela e abre as Configurações do Android; o botão Início volta para o totem. No totem
+  /// da loja o app é a tela inicial: fechá-lo só o abriria de novo. `false` = o app não é a tela
+  /// inicial deste aparelho, e quem chamou fecha o app.
+  static Future<bool> manutencao() async {
+    try {
+      return await _canal.invokeMethod<bool>('manutencao') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// O GoGeM deixa de ser o dono do aparelho (device owner). Sem isto o Android não deixa
+  /// desinstalar o app. `true` = devolvido.
+  static Future<bool> devolver() async {
+    try {
+      return await _canal.invokeMethod<bool>('devolver') ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 }

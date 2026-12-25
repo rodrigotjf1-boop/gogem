@@ -217,8 +217,9 @@ class GogemApi {
   }
 
   /// POST /dispositivos/heartbeat — telemetria (device-authed). Envia o estado
-  /// atual do totem (papel, fila, versão). Silencioso: erros não quebram o app.
-  Future<void> heartbeat(Map<String, dynamic> status) async {
+  /// atual do totem (papel, fila, versão). A resposta diz se é a vez deste totem
+  /// de atualizar (`atualizacao`).
+  Future<Map<String, dynamic>> heartbeat(Map<String, dynamic> status) async {
     final uri = Uri.parse('$baseUrl/dispositivos/heartbeat');
     final res = await _client
         .post(uri,
@@ -228,6 +229,8 @@ class GogemApi {
     if (res.statusCode != 200 && res.statusCode != 201) {
       throw GogemApiException(res.statusCode, res.body);
     }
+    final corpo = jsonDecode(utf8.decode(res.bodyBytes));
+    return corpo is Map<String, dynamic> ? corpo : const {};
   }
 
   /// POST /telemetria/evento — sobe um evento/erro do totem (device-authed).

@@ -1,20 +1,24 @@
 import * as React from 'react';
 import { Loader2, UploadCloud, CheckCircle2, Download } from 'lucide-react';
+import { TotensPorVersao } from '@/components/distribuicao/totens-por-versao';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { mensagemDeErro } from '@/lib/publicacao';
 import {
   useReleases,
+  useMudarRelease,
   usePublicarRelease,
   useWindowsBuilds,
   usePublicarWindows,
+  type KioskRelease,
 } from '@/lib/org-releases';
 
 /**
  * Versões do totem (auto-update) — Console da Distribuição. A organização (DMS)
- * sobe o APK novo; os totens pareados baixam sozinhos na próxima verificação.
+ * sobe o APK novo, pausa a versão com defeito e vê qual totem já a recebeu.
  * Auth pela sessão da org (sem token colado).
  */
 export default function VersoesPage() {
@@ -63,9 +67,11 @@ export default function VersoesPage() {
       <div>
         <h1 className="font-display text-2xl font-semibold">Versões do totem</h1>
         <p className="text-sm text-muted-foreground">
-          Publique o APK novo — os totens Android pareados baixam e instalam
-          sozinhos na próxima verificação. O APK é o mesmo produto para todas as
-          lojas.
+          Publique o APK novo: os totens de todas as lojas baixam em até 30
+          minutos e instalam quando ninguém está usando. É um por vez em cada
+          loja, e os outros só depois de o primeiro vender com a versão nova. O
+          totem que ainda pede um toque só instala com alguém na frente dele, ao
+          ligar ou pelo painel do totem.
         </p>
       </div>
 
@@ -114,7 +120,7 @@ export default function VersoesPage() {
                 checked={obrigatorio}
                 onChange={(e) => setObrigatorio(e.target.checked)}
               />
-              Atualização obrigatória (força no totem)
+              Liberar para todos os totens sem esperar a primeira venda
             </label>
 
             {erro && <p className="text-xs text-destructive">{erro}</p>}
@@ -154,43 +160,119 @@ export default function VersoesPage() {
                 Nenhuma versão ainda.
               </p>
             ) : (
-              <ul className="space-y-1">
-                {releases.data.map((r) => (
-                  <li
-                    key={r.id}
-                    className="flex items-center justify-between gap-2 text-sm"
-                  >
-                    <span>
-                      <span className="font-mono">{r.versionName}</span>
-                      <span className="text-muted-foreground">
-                        {' '}
-                        (code {r.versionCode})
-                      </span>
-                      {r.obrigatorio && (
-                        <span className="ml-2 rounded bg-destructive/10 px-1.5 py-0.5 text-xs text-destructive">
-                          obrigatória
-                        </span>
-                      )}
-                    </span>
-                    {r.ativo ? (
-                      <span className="rounded bg-success/10 px-1.5 py-0.5 text-xs text-success">
-                        ativa
-                      </span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        inativa
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <ListaDeVersoes versoes={releases.data} />
             )}
           </div>
         </CardContent>
       </Card>
 
+      <TotensPorVersao noAr={releases.data?.find((r) => r.ativo)} />
+
       <SecaoWindows />
     </div>
+  );
+}
+
+/** Da mais nova para a mais antiga. Os totens recebem a mais nova que não está pausada. */
+function ListaDeVersoes({ versoes }: { versoes: KioskRelease[] }) {
+  const mudar = useMudarRelease();
+  const [confirmar, setConfirmar] = React.useState<{
+    versao: KioskRelease;
+    acao: 'retomar' | 'liberar';
+  } | null>(null);
+  const noAr = versoes.find((r) => r.ativo);
+
+  return (
+    <>
+      <ul className="space-y-2">
+        {versoes.map((r) => (
+          <li
+            key={r.id}
+            className="flex flex-wrap items-center justify-between gap-2 text-sm"
+          >
+            <span>
+              <span className="font-mono">{r.versionName}</span>
+              <span className="text-muted-foreground">
+                {' '}
+                (code {r.versionCode})
+              </span>
+            </span>
+            {r === noAr ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-success/10 px-1.5 py-0.5 text-xs text-success">
+                  {r.obrigatorio ? 'no ar, liberada para todos' : 'no ar'}
+                </span>
+                {!r.obrigatorio && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setConfirmar({ versao: r, acao: 'liberar' })}
+                  >
+                    Liberar para todos
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={mudar.isPending}
+                  onClick={() =>
+                    mudar.mutate({ versionCode: r.versionCode, ativo: false })
+                  }
+                >
+                  Pausar
+                </Button>
+              </span>
+            ) : r.ativo || (noAr && r.versionCode < noAr.versionCode) ? (
+              <span className="text-xs text-muted-foreground">anterior</span>
+            ) : (
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-600">
+                  pausada
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setConfirmar({ versao: r, acao: 'retomar' })}
+                >
+                  Retomar
+                </Button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {mudar.isError && (
+        <p className="text-xs text-destructive">
+          {mensagemDeErro(mudar.error)}
+        </p>
+      )}
+      <ConfirmDialog
+        aberto={confirmar !== null}
+        titulo={
+          confirmar?.acao === 'retomar'
+            ? `Retomar a ${confirmar.versao.versionName}?`
+            : `Liberar a ${confirmar?.versao.versionName} para todos?`
+        }
+        descricao={
+          confirmar?.acao === 'retomar'
+            ? 'Os totens que ainda não têm esta versão voltam a recebê-la. Depois de instalada ela não volta atrás: só uma versão mais nova a substitui.'
+            : 'Os totens deixam de esperar a primeira venda com a versão nova. Continua um por vez em cada loja.'
+        }
+        rotuloConfirmar={
+          confirmar?.acao === 'retomar' ? 'Retomar' : 'Liberar para todos'
+        }
+        onConfirmar={async () => {
+          if (!confirmar) return;
+          await mudar.mutateAsync({
+            versionCode: confirmar.versao.versionCode,
+            ...(confirmar.acao === 'retomar'
+              ? { ativo: true }
+              : { obrigatorio: true }),
+          });
+        }}
+        onFechar={() => setConfirmar(null)}
+      />
+    </>
   );
 }
 

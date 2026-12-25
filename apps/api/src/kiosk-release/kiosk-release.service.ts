@@ -1,7 +1,19 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { MidiaService } from '../midia/midia.service';
+import { TenantContext } from '../tenant/tenant-context';
+import {
+  DONO_DO_APARELHO,
+  lerManifestoDoApk,
+  PACOTE_DO_TOTEM,
+  type ManifestoDoApk,
+} from './apk-manifesto';
+import { MudarReleaseDto } from './dto/mudar-release.dto';
 import { PublicarReleaseDto } from './dto/publicar-release.dto';
 import { PublicarWindowsDto } from './dto/publicar-windows.dto';
 
@@ -18,6 +30,36 @@ const MAX_WIN = 300 * 1024 * 1024; // 300 MB (pasta Release + DLLs)
 /** Todo arquivo .apk/.zip começa com a assinatura "PK" (0x50 0x4B). */
 function ehZip(buf: Buffer): boolean {
   return buf[0] === 0x50 && buf[1] === 0x4b;
+}
+
+/** O APK é mesmo a versão que o formulário diz, e um que os totens conseguem instalar? */
+function conferirApk(apk: Buffer, dto: PublicarReleaseDto): void {
+  let m: ManifestoDoApk;
+  try {
+    m = lerManifestoDoApk(apk);
+  } catch (e) {
+    throw new BadRequestException(
+      `Não consegui ler este APK: ${(e as Error).message}. Baixe o arquivo de novo.`,
+    );
+  }
+  if (m.pacote !== PACOTE_DO_TOTEM) {
+    throw new BadRequestException(
+      `Este APK é de outro app (${m.pacote}), não o do totem.`,
+    );
+  }
+  if (
+    m.versionCode !== dto.versionCode ||
+    m.versionName !== dto.versionName.trim()
+  ) {
+    throw new BadRequestException(
+      `O APK é a versão ${m.versionName} (code ${m.versionCode}), e o formulário diz ${dto.versionName} (code ${dto.versionCode}).`,
+    );
+  }
+  if (!m.receptores.includes(DONO_DO_APARELHO)) {
+    throw new BadRequestException(
+      'Este APK não é o dos totens da loja: é o de teste, o da Google Play ou um anterior ao 0.6.14. Publique o arquivo "gogem-totem-apk-producao" do GitHub Actions.',
+    );
+  }
 }
 
 /**
@@ -69,6 +111,7 @@ export class KioskReleaseService {
     if (!(apk.buffer[0] === 0x50 && apk.buffer[1] === 0x4b)) {
       throw new BadRequestException('Arquivo não parece um APK (.apk) válido.');
     }
+    conferirApk(apk.buffer, dto);
 
     const sha256 = createHash('sha256').update(apk.buffer).digest('hex');
     const key = `kiosk/releases/${dto.versionCode}-${randomUUID()}.apk`;
@@ -78,7 +121,7 @@ export class KioskReleaseService {
       'application/vnd.android.package-archive',
     );
 
-    return this.prisma.kioskRelease.upsert({
+    const release = await this.prisma.kioskRelease.upsert({
       where: { versionCode: dto.versionCode },
       create: {
         versionCode: dto.versionCode,
@@ -98,6 +141,27 @@ export class KioskReleaseService {
         ativo: true,
       },
     });
+    // A mesma versão com outro arquivo: o totem em que o anterior não entrou volta a tentar.
+    await TenantContext.runAsSystem(async () => {
+      await this.prisma.atualizacaoTotem.updateMany({
+        where: { versionCode: dto.versionCode, situacao: 'falhou' },
+        data: { situacao: 'esperando', tentativas: 0 },
+      });
+    });
+    return release;
+  }
+
+  /**
+   * Pausa ou retoma uma versão (`ativo`), ou a libera para todos os totens sem esperar a primeira
+   * venda (`obrigatorio`).
+   */
+  async mudar(versionCode: number, dto: MudarReleaseDto) {
+    const { count } = await this.prisma.kioskRelease.updateMany({
+      where: { versionCode },
+      data: { ativo: dto.ativo, obrigatorio: dto.obrigatorio },
+    });
+    if (count === 0) throw new NotFoundException('Versão não encontrada.');
+    return this.prisma.kioskRelease.findUnique({ where: { versionCode } });
   }
 
   // ── Windows (só download; sem auto-update) ─────────────────────────────────
