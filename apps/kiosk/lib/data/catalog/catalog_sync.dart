@@ -110,9 +110,16 @@ class CatalogSyncNotifier extends Notifier<SyncState> {
   int _falhasSeguidas = 0;
   static const _intervaloBase = Duration(seconds: 60);
 
+  /// Enquanto nenhuma deu certo desde que o app abriu: ao ligar, a rede do totem pode subir
+  /// depois dele, e o cardápio na tela ainda é o de quando ele foi desligado.
+  static const _intervaloAoLigar = Duration(seconds: 5);
+
   @override
   SyncState build() {
-    ref.onDispose(() => _timer?.cancel());
+    ref.onDispose(() {
+      _timer?.cancel();
+      _timer = null;
+    });
     return const SyncState();
   }
 
@@ -130,14 +137,21 @@ class CatalogSyncNotifier extends Notifier<SyncState> {
     _timer?.cancel();
     _timer = Timer(atraso, () async {
       if (!ref.read(identificadoProvider)) return; // recomeça no pareamento
-      await sincronizar();
-      // backoff exponencial em falha (60s, 2min, 4min... teto 10min)
-      final mult = 1 << _falhasSeguidas.clamp(0, 4);
-      final prox = _falhasSeguidas == 0
-          ? _intervaloBase
-          : Duration(seconds: (_intervaloBase.inSeconds * mult).clamp(60, 600));
-      _agendar(prox);
+      try {
+        await sincronizar();
+      } finally {
+        if (_timer != null) _agendar(_ateAProxima());
+      }
     });
+  }
+
+  /// Com falha, espera cada vez mais: 2, 4, 8, até 10 minutos; ao ligar, 10, 20, 40, até 80
+  /// segundos.
+  Duration _ateAProxima() {
+    if (_falhasSeguidas == 0) return _intervaloBase;
+    final base = state.ultimaSync == null ? _intervaloAoLigar : _intervaloBase;
+    final segundos = base.inSeconds * (1 << _falhasSeguidas.clamp(0, 4));
+    return Duration(seconds: segundos.clamp(0, 600));
   }
 
   Future<void> sincronizar() async {

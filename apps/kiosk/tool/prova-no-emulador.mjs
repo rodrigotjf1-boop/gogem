@@ -145,7 +145,8 @@ async function estado() {
 
 /** O que dá para tocar na tela, das janelas do Android também. */
 async function naTela() {
-  await sh('uiautomator dump --windows /sdcard/tela.xml');
+  // Sem conseguir ler, o Android não avisa e deixa o arquivo da leitura anterior.
+  await sh('rm -f /sdcard/tela.xml; uiautomator dump --windows /sdcard/tela.xml');
   const xml = await sh('cat /sdcard/tela.xml');
   return [...xml.matchAll(/<node\b([^>]*)>/g)].map(([, atributos]) => {
     const ler = (nome) => new RegExp(`\\s${nome}="([^"]*)"`).exec(atributos)?.[1] ?? '';
@@ -163,8 +164,8 @@ const comId = (id) => (n) => n.id === id;
 
 const tocarNo = (n) => sh(`input tap ${n.x} ${n.y}`);
 
-async function tocar(oque, achar) {
-  const no = await esperar(`aparecer ${oque}`, 60, async () =>
+async function tocar(oque, achar, segundos = 60) {
+  const no = await esperar(`aparecer ${oque}`, segundos, async () =>
     (await naTela().catch(() => [])).find(achar),
   );
   await tocarNo(no);
@@ -299,14 +300,23 @@ async function abrirPainel(senha = PIN) {
   await digitarNaPorta(senha, 'PAINEL DO TOTEM');
 }
 
+/** Rola o painel até o fim e só então toca: num botão pela metade, na borda da tela, o toque se perde. */
 async function tocarNoPainel(texto) {
+  let antes;
   for (let i = 0; i < 8; i++) {
     const no = (await naTela().catch(() => [])).find(comTexto(texto));
-    if (no) return tocarNo(no);
+    if (no && no.y === antes?.y) {
+      console.log(`  toque em "${texto}", em ${no.x}, ${no.y}`);
+      return tocarNo(no);
+    }
+    antes = no;
     await sh('input swipe 540 1300 540 700 400');
   }
   throw new Error(`não achei "${texto}" no painel`);
 }
+
+/** Menos que o minuto sem toque em que o totem volta ao descanso: se falhar, a tela ainda conta por quê. */
+const NA_PERGUNTA = 25;
 
 async function prova() {
   await new Promise((pronto) => servidor.listen(PORTA, '0.0.0.0', pronto));
@@ -476,7 +486,7 @@ async function prova() {
     await abrirPainel(SENHA_DA_LOJA);
     await foto('painel');
     await tocarNoPainel('SAIR DO MODO KIOSK (manutenção)');
-    await tocar('o botão SAIR', comTexto('SAIR'));
+    await tocar('o botão SAIR', comTexto('SAIR'), NA_PERGUNTA);
     await esperar('as Configurações do Android', 30, async () =>
       (await estado()).naFrente?.startsWith('com.android.settings/'),
     );
@@ -488,7 +498,7 @@ async function prova() {
 
   await passo('o aparelho devolvido volta a pedir o toque e deixa desinstalar', async () => {
     await tocarNoPainel('DEVOLVER O APARELHO (deixa de atualizar sozinho)');
-    await tocar('o botão DEVOLVER', comTexto('DEVOLVER'));
+    await tocar('o botão DEVOLVER', comTexto('DEVOLVER'), NA_PERGUNTA);
     await esperar('o Android sem dono', 30, async () =>
       !(await sh('dumpsys device_policy')).includes(`package=${PACOTE}`),
     );
@@ -515,7 +525,8 @@ async function guardarOQueAconteceu() {
     writeFileSync(join(FOTOS, nome), guardado[nome]);
   }
   const nos = await naTela().catch((e) => [{ texto: `sem leitura da tela: ${e.message}` }]);
-  console.error('na tela:', JSON.stringify(nos.map((n) => n.texto).filter(Boolean)));
+  const legiveis = nos.filter((n) => n.texto).map((n) => `${n.texto} (${n.x}, ${n.y})`);
+  console.error('na tela:', JSON.stringify(legiveis));
   console.error('último estado:', JSON.stringify(await estado().catch(() => null)));
   console.error('últimos sinais:', JSON.stringify(api.sinais.slice(-4), null, 1));
   console.error('últimos avisos:', JSON.stringify(api.avisos.slice(-4), null, 1));

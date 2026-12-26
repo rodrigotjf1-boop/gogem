@@ -60,8 +60,16 @@ Future<String?> tokenNoBanco(Database db) async {
 
 /// A identificação na mão do teste, sem banco.
 class _Identificacao extends DeviceTokenNotifier {
+  bool bancoOcupado = false;
+
   set token(String? t) =>
       state = DeviceTokenState(carregando: false, token: t);
+
+  @override
+  Future<void> desparear() async {
+    if (bancoOcupado) throw StateError('banco ocupado');
+    token = null;
+  }
 }
 
 /// A primeira leitura do banco falha.
@@ -146,14 +154,12 @@ void main() {
     late List<String> atendidas;
     late Map<String, String> pagamentos;
     late bool semRede;
-    late int voltasDasVendas;
 
     setUp(() {
       recusadas = [];
       atendidas = [];
       pagamentos = {};
       semRede = false;
-      voltasDasVendas = 0;
     });
 
     Future<http.Response> nuvem(http.Request req, ProviderContainer _) async {
@@ -182,20 +188,15 @@ void main() {
 
     /// Na ordem do app.dart.
     Future<void> ligar(ProviderContainer c) async {
-      c.listen(vendaSyncProvider, (antes, agora) {
-        if (antes!.enviando && !agora.enviando) voltasDasVendas++;
-      });
       final lido = c.read(deviceTokenProvider.notifier).carregar();
       c.read(catalogSyncProvider.notifier).iniciarAgendador();
       c.read(vendaSyncProvider.notifier).iniciarAgendador();
       await lido;
     }
 
-    /// Espera a primeira volta do cardápio e a das vendas acabarem.
-    Future<void> primeiraVolta(ProviderContainer c) async {
+    Future<void> cardapioChegar(ProviderContainer c) async {
       for (var i = 0; i < 200; i++) {
-        final cardapio = c.read(catalogSyncProvider).status;
-        if (cardapio == SyncStatus.atualizado && voltasDasVendas > 0) return;
+        if (c.read(catalogSyncProvider).status == SyncStatus.atualizado) return;
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     }
@@ -207,32 +208,64 @@ void main() {
               selecoes: const {})
         ], forma: FormaPagamento.credito);
 
+    /// Sem banco: o relógio de mentira não espera o sqflite.
+    (ProviderContainer, _Identificacao) semBanco(FakeOrderRepository repo) {
+      late final ProviderContainer c;
+      c = ProviderContainer(overrides: [
+        deviceTokenProvider.overrideWith(_Identificacao.new),
+        catalogRepositoryProvider.overrideWith((_) async => _CardapioEmDia()),
+        orderRepositoryProvider.overrideWith((_) async => repo),
+        gogemApiProvider.overrideWith((ref) => GogemApi(
+              baseUrl: 'http://t/api/v1',
+              bearer: '',
+              deviceToken: ref.watch(deviceTokenProvider).token,
+              client: MockClient((req) => nuvem(req, c)),
+            )),
+      ]);
+      return (c, c.read(deviceTokenProvider.notifier) as _Identificacao);
+    }
+
     test('o cardápio chega na hora', () async {
       final (c, _) = await montar(nuvem, tokenGuardado: 'tok');
       addTearDown(c.dispose);
 
       await ligar(c);
-      await primeiraVolta(c);
+      await cardapioChegar(c);
 
       expect(recusadas, isEmpty);
       expect(atendidas, ['GET /catalogo/publicado']);
     });
 
-    test('pagou e o totem apagou antes de gravar: ao voltar, a venda vai',
-        () async {
-      final (c, _) = await montar(nuvem, tokenGuardado: 'tok');
-      addTearDown(c.dispose);
-      final repo = await c.read(orderRepositoryProvider.future);
+    testWidgets('a rede do totem subiu depois do app: o cardápio vem em seguida',
+        (tester) async {
+      final (c, totem) = semBanco(FakeOrderRepository());
+      totem.token = 'tok';
+      semRede = true;
+      c.read(catalogSyncProvider.notifier).iniciarAgendador();
+      await tester.pump(const Duration(seconds: 5));
+
+      semRede = false;
+      await tester.pump(const Duration(seconds: 5));
+      expect(atendidas, ['GET /catalogo/publicado']);
+      c.dispose();
+    });
+
+    testWidgets('pagou e o totem apagou antes de gravar: ao voltar, a venda vai',
+        (tester) async {
+      final repo = FakeOrderRepository();
+      final (c, totem) = semBanco(repo);
       final p = pedido();
       await repo.salvarPreCobranca(p);
       pagamentos[p.uuid] = 'approved';
 
-      await ligar(c);
-      await primeiraVolta(c);
+      c.read(vendaSyncProvider.notifier).iniciarAgendador();
+      totem.token = 'tok';
+      await tester.pump(const Duration(seconds: 5));
 
       expect(recusadas, isEmpty);
-      expect(atendidas, contains('POST /vendas'));
-      expect(await repo.listarAguardandoPagamento(), isEmpty);
+      expect(atendidas, ['GET /pagamentos/status/${p.uuid}', 'POST /vendas']);
+      expect(await repo.pendentes(), 0);
+      c.dispose();
     });
 
     test('sem rede ao voltar, pergunta de novo, e só pelo que ficou de antes',
@@ -268,28 +301,11 @@ void main() {
       await ligar(c);
 
       await c.read(deviceTokenProvider.notifier).parear('123456');
-      await primeiraVolta(c);
+      await cardapioChegar(c);
 
       expect(recusadas, isEmpty);
       expect(atendidas, ['GET /catalogo/publicado']);
     });
-
-    /// Sem banco: o relógio de mentira não espera o sqflite.
-    (ProviderContainer, _Identificacao) semBanco(FakeOrderRepository repo) {
-      late final ProviderContainer c;
-      c = ProviderContainer(overrides: [
-        deviceTokenProvider.overrideWith(_Identificacao.new),
-        catalogRepositoryProvider.overrideWith((_) async => _CardapioEmDia()),
-        orderRepositoryProvider.overrideWith((_) async => repo),
-        gogemApiProvider.overrideWith((ref) => GogemApi(
-              baseUrl: 'http://t/api/v1',
-              bearer: '',
-              deviceToken: ref.watch(deviceTokenProvider).token,
-              client: MockClient((req) => nuvem(req, c)),
-            )),
-      ]);
-      return (c, c.read(deviceTokenProvider.notifier) as _Identificacao);
-    }
 
     testWidgets('erro no banco do totem: a venda guardada vai na volta seguinte',
         (tester) async {
@@ -302,13 +318,34 @@ void main() {
       runZonedGuarded(
           () => c.read(vendaSyncProvider.notifier).iniciarAgendador(),
           (e, _) => erros.add(e));
-      await tester.pump(Duration.zero);
+      await tester.pump(const Duration(seconds: 5));
       expect(erros, hasLength(1), reason: 'sobe para o relatório de erros');
       expect(atendidas, isEmpty);
 
       await tester.pump(const Duration(seconds: 90));
       expect(atendidas, ['POST /vendas']);
       expect(erros, hasLength(1));
+      c.dispose();
+    });
+
+    testWidgets('revogado, e o banco do totem falhou ao desfazer: desfaz na volta seguinte',
+        (tester) async {
+      final (c, totem) = semBanco(FakeOrderRepository());
+      totem
+        ..token = 'revogado'
+        ..bancoOcupado = true;
+      final erros = <Object>[];
+
+      runZonedGuarded(
+          () => c.read(catalogSyncProvider.notifier).iniciarAgendador(),
+          (e, _) => erros.add(e));
+      await tester.pump(const Duration(seconds: 5));
+      expect(erros, hasLength(1), reason: 'sobe para o relatório de erros');
+      expect(c.read(deviceTokenProvider).pareado, isTrue);
+
+      totem.bancoOcupado = false;
+      await tester.pump(const Duration(seconds: 5));
+      expect(c.read(deviceTokenProvider).pareado, isFalse);
       c.dispose();
     });
 
@@ -322,7 +359,7 @@ void main() {
       expect(atendidas, isEmpty);
 
       totem.token = 'tok';
-      await tester.pump(Duration.zero);
+      await tester.pump(const Duration(seconds: 5));
       expect(atendidas, ['GET /catalogo/publicado']);
 
       totem.token = null;
@@ -331,9 +368,8 @@ void main() {
       expect(atendidas, hasLength(1));
 
       totem.token = 'tok';
-      await tester.pump(Duration.zero);
-      expect(atendidas.skip(1),
-          unorderedEquals(['GET /catalogo/publicado', 'POST /vendas']));
+      await tester.pump(const Duration(seconds: 5));
+      expect(atendidas.skip(1), ['GET /catalogo/publicado', 'POST /vendas']);
       expect(recusadas, isEmpty);
       c.dispose();
     });

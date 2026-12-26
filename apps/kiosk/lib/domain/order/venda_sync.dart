@@ -54,10 +54,14 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
     return const VendaSyncState();
   }
 
-  /// Chamar uma vez, ao abrir o app. Começa quando o totem tem identificação.
+  /// Chamar uma vez, ao abrir o app. Começa quando o totem tem identificação, com uma folga: a
+  /// primeira chamada logo depois de abrir costuma falhar nos totens da loja (ERR-044), e a venda
+  /// que falha só tenta de novo em 90 s.
   void iniciarAgendador() {
     ref.listen(identificadoProvider, (_, identificado) {
-      if (identificado && _timer == null) _agendar(Duration.zero);
+      if (identificado && _timer == null) {
+        _agendar(const Duration(seconds: 5));
+      }
     }, fireImmediately: true);
   }
 
