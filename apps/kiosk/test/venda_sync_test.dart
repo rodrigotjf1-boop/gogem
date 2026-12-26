@@ -151,6 +151,49 @@ void main() {
       expect((await repo.listarAguardandoPagamento()).length, 1);
       expect(await repo.pendentes(), 0);
     });
+
+    // As vendas guardadas só saem depois destas perguntas: nenhuma pode segurá-las.
+    test('sem rede, para na primeira pergunta', () async {
+      var perguntas = 0;
+      final (c, repo) = await montar(MockClient((_) async {
+        perguntas++;
+        throw Exception('sem rede');
+      }));
+      await repo.salvarPreCobranca(pedido());
+      await repo.salvarPreCobranca(pedido());
+      await c.read(vendaSyncProvider.notifier).resolverPendencias();
+      expect(perguntas, 1);
+      expect(await repo.listarAguardandoPagamento(), hasLength(2));
+    });
+
+    test('o servidor falhou num pedido: os outros seguem', () async {
+      final ruim = pedido();
+      final (c, repo) = await montar(MockClient((req) async =>
+          req.url.path.endsWith(ruim.uuid)
+              ? http.Response('boom', 500)
+              : _json({'tipo': 'point', 'status': 'approved'}, 200)));
+      await repo.salvarPreCobranca(ruim);
+      await repo.salvarPreCobranca(pedido());
+      await c.read(vendaSyncProvider.notifier).resolverPendencias();
+      expect([for (final r in await repo.listarAguardandoPagamento()) r['uuid']],
+          [ruim.uuid]);
+      expect(await repo.pendentes(), 1);
+    });
+
+    test('cobrança que nunca se resolve: meia hora de perguntas por ligada',
+        () async {
+      var perguntas = 0;
+      final (c, repo) = await montar(MockClient((_) async {
+        perguntas++;
+        return _json({'tipo': 'point', 'status': 'pending'}, 200);
+      }));
+      await repo.salvarPreCobranca(pedido());
+      for (var volta = 0; volta < 100; volta++) {
+        await c.read(vendaSyncProvider.notifier).resolverPendencias();
+      }
+      expect(perguntas, 40); // uma a cada 45 s
+      expect(await repo.listarAguardandoPagamento(), hasLength(1));
+    });
   });
 
   // ERR-008 — uma venda recusada de forma DEFINITIVA ficava na frente da fila para sempre

@@ -288,14 +288,17 @@ export class PointService {
   }
 
   /** F10: status por orderId (recuperação no boot). null = não há cobrança. */
-  async statusPorOrder(orderId: string): Promise<PointView | null> {
+  async statusPorOrder(
+    orderId: string,
+    totemId?: string,
+  ): Promise<PointView | null> {
     const p = await this.prisma.pointPayment.findFirst({ where: { orderId } });
     if (!p) return null;
     const gw = await this.pspResolver.resolverPoint(p.deviceId);
     const r = await this._reconciliar(p, gw);
     const vale =
       r.status !== 'approved' ||
-      (await this.conferencia.avisarNaRecuperacao(orderId));
+      (await this.conferencia.avisarNaRecuperacao('point', r, totemId));
     return { ...this._view(r), ...(vale ? {} : { status: 'cancelled' }) };
   }
 

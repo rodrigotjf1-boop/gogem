@@ -4,7 +4,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { apiGet, apiPatch, apiPost } from '@/lib/api';
+import { apiGet, apiPatch, apiPost, apiPut } from '@/lib/api';
 
 /**
  * Camada de dados da Frota (dispositivos/totens) sobre a API real. Espelha o
@@ -68,6 +68,7 @@ export interface CriarDispositivoInput {
 
 export const frotaKeys = {
   dispositivos: ['dispositivos'] as const,
+  senhaDoPainel: ['dispositivos', 'senha-do-painel'] as const,
 };
 
 export function useDispositivos(): UseQueryResult<Dispositivo[]> {
@@ -119,6 +120,36 @@ export function useReparear() {
     mutationFn: (id: string) =>
       apiPost<CodigoEmitido>(`/dispositivos/${id}/reparear`),
     onSuccess: () => invalidar(qc),
+  });
+}
+
+/** A senha do painel do totem: se a loja já definiu a dela, e quando. */
+export interface SituacaoDaSenha {
+  definida: boolean;
+  em: string | null;
+}
+
+/** O app do totem confere a senha da loja a partir da 0.6.15 (build 46). */
+export function usaSenhaDaLoja(appVersao: string): boolean {
+  return Number(appVersao.split('+')[1] ?? 0) >= 46;
+}
+
+export function useSenhaDoPainel() {
+  return useQuery({
+    queryKey: frotaKeys.senhaDoPainel,
+    queryFn: () => apiGet<SituacaoDaSenha>('/dispositivos/senha-do-painel'),
+  });
+}
+
+export function useDefinirSenhaDoPainel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (senha: string) =>
+      apiPut<SituacaoDaSenha, { senha: string }>(
+        '/dispositivos/senha-do-painel',
+        { senha },
+      ),
+    onSuccess: (s) => qc.setQueryData(frotaKeys.senhaDoPainel, s),
   });
 }
 

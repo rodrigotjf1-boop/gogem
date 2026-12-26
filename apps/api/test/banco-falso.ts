@@ -92,6 +92,12 @@ const TABELAS: Record<
     modelo: 'Dispositivo',
     padrao: () => ({ pointDeviceId: null, apiBase: null }),
   },
+  senhaDoPainel: {
+    modelo: 'SenhaDoPainel',
+    unica: ['tenantId'],
+    padrao: () => ({}),
+  },
+  auditoria: { modelo: 'Auditoria', padrao: () => ({}) },
   integracao: {
     modelo: 'Integracao',
     padrao: () => ({ unidadeId: null, ativo: true, config: {} }),

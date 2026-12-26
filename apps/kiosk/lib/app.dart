@@ -35,6 +35,7 @@ class _GogemKioskAppState extends ConsumerState<GogemKioskApp> {
         // sem rede continua com a última hora boa, em vez do relógio torto do aparelho.
         ref.read(relogioServidorProvider.notifier).carregar();
         final tokenCarregado = ref.read(deviceTokenProvider.notifier).carregar();
+        // Os dois esperam a identificação carregar (`identificadoProvider`).
         ref.read(catalogSyncProvider.notifier).iniciarAgendador();
         ref.read(vendaSyncProvider.notifier).iniciarAgendador();
         // Telemetria: heartbeat periódico (só envia quando pareado).

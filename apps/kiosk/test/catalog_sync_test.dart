@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gogem_kiosk/data/api/gogem_api.dart';
 import 'package:gogem_kiosk/data/catalog/catalog_repository.dart';
 import 'package:gogem_kiosk/data/catalog/catalog_sync.dart';
+import 'package:gogem_kiosk/features/admin/porta_do_painel.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -80,6 +81,44 @@ void main() {
     final c = containerCom(MockClient((_) async => http.Response('nope', 401)));
     await c.read(catalogSyncProvider.notifier).sincronizar();
     expect(c.read(catalogSyncProvider).status, SyncStatus.erro);
+  });
+
+  test('a senha do painel da loja chega no sync, com ou sem cardápio novo',
+      () async {
+    var resposta = <String, dynamic>{
+      ...publicadoFixture,
+      'painel': {'senha': null},
+    };
+    final c = containerCom(MockClient((req) async => http.Response(
+        jsonEncode(resposta), 200,
+        headers: {'content-type': 'application/json; charset=utf-8'})));
+    final n = c.read(catalogSyncProvider.notifier);
+    Future<bool?> abre() async {
+      await n.sincronizar();
+      expect(c.read(catalogSyncProvider).status, SyncStatus.atualizado);
+      return (await c.read(senhaDoPainelProvider.future))?.confere('480617');
+    }
+
+    expect(await abre(), isNull);
+    resposta = {
+      'atualizado': false,
+      'painel': {'senha': senhaDaLojaFixture},
+    };
+    expect(await abre(), isTrue);
+    resposta = {'atualizado': false}; // servidor da loja, API antiga
+    expect(await abre(), isTrue);
+    resposta = {
+      ...publicadoFixture,
+      'versao': 4,
+      'painel': {'senha': null},
+    };
+    expect(await abre(), isNull);
+    resposta = {
+      ...publicadoFixture,
+      'versao': 5,
+      'painel': {'senha': senhaDaLojaFixture},
+    };
+    expect(await abre(), isTrue);
   });
 
   // ERR-017 — pausar no painel não chegava ao totem sem publicar.

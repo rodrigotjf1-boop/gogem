@@ -9,12 +9,15 @@ import 'package:gogem_kiosk/data/update/atualizacao.dart';
 import 'package:gogem_kiosk/data/update/updater.dart';
 import 'package:gogem_kiosk/domain/order/order_repository.dart'
     show orderRepositoryProvider;
+import 'package:gogem_kiosk/domain/painel/senha_do_painel.dart';
 import 'package:gogem_kiosk/features/admin/admin_panel_screen.dart';
+import 'package:gogem_kiosk/features/admin/porta_do_painel.dart';
 import 'package:gogem_kiosk/printing/fila_impressao.dart'
     show filaImpressaoProvider;
 import 'package:gogem_kiosk/printing/printer_providers.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'fakes.dart';
+import 'fixtures.dart';
 
 Future<void> bombear(WidgetTester t, [int n = 6]) async {
   for (var i = 0; i < n; i++) {
@@ -52,6 +55,7 @@ Future<List<String>> _abrirPainel(
   required Atualizacao valor,
   Object? Function(String metodo)? android,
   ModoInstalacao Function()? modoAgora,
+  SenhaDoPainel? senha,
 }) async {
   final pedidos = <String>[];
   final mensageiro = tester.binding.defaultBinaryMessenger;
@@ -75,6 +79,7 @@ Future<List<String>> _abrirPainel(
       orderRepositoryProvider.overrideWith((ref) => FakeOrderRepository()),
       atualizacaoProvider.overrideWith(
           () => _Atualizacao(valor, modoAgora ?? () => valor.modo!)),
+      senhaDoPainelProvider.overrideWith((ref) => senha),
     ],
     child: MaterialApp(theme: gogemTheme(), home: const AdminPanelScreen()),
   ));
@@ -151,6 +156,17 @@ void main() {
     await bombear(tester);
     await consumirSnackbar(tester);
     expect(await fila.pendentes(), 1); // preservado até ter papel
+  });
+
+  testWidgets('o painel avisa enquanto a senha é a de fábrica', (tester) async {
+    const valor = Atualizacao(modo: ModoInstalacao.silencioso);
+    await _abrirPainel(tester, valor: valor);
+    expect(find.text('de fábrica · defina a da loja em Auto atendimentos'),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await _abrirPainel(tester,
+        valor: valor, senha: SenhaDoPainel.deJson(senhaDaLojaFixture));
+    expect(find.text('da loja'), findsOneWidget);
   });
 
   group('atualização', () {

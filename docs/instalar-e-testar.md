@@ -128,7 +128,7 @@ Sem JWT no build, o totem abre na **tela de pareamento** no 1º boot. O fluxo:
 3. **Gestão de papel:** tire o papel da impressora → o totem **bloqueia antes do
    pagamento** e sinaliza; recoloque → libera. (Diferencial nº 1.)
 4. **Portão admin:** 5 toques no canto superior esquerdo da tela de descanso →
-   PIN (dev `4590`) → painel (testar impressora, reimprimir fila, sincronizar).
+   senha (a da loja, ou a de fábrica enquanto ela não foi definida) → painel (testar impressora, reimprimir fila, sincronizar).
 
 ---
 

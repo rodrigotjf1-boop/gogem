@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/pareamento/device_token.dart';
 import '../../data/api/gogem_api.dart';
 import '../../data/catalog/catalog_sync.dart' show gogemApiProvider;
 import '../../printing/fila_impressao.dart';
@@ -34,48 +35,76 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
   Timer? _timer;
   int _falhas = 0;
 
+  /// Os pedidos que a última ligada deixou em 'aguardando_pagamento', até o servidor dizer o
+  /// destino de cada um, e quantas vezes ele não soube. Só eles: o de quem está pagando AGORA
+  /// também fica nessa situação, antes de a cobrança nascer, e perguntar por ele o cancelaria
+  /// no meio da venda.
+  Map<String, int>? _presos;
+
+  /// Meia hora de perguntas por ligada. Depois disso o servidor já não deixa o pedido virar
+  /// venda (`LIMITE_DA_RECUPERACAO_MS`), e perguntar não muda mais nada.
+  static const _maximoDePerguntas = 40;
+
   @override
   VendaSyncState build() {
-    ref.onDispose(() => _timer?.cancel());
+    ref.onDispose(() {
+      _timer?.cancel();
+      _timer = null;
+    });
     return const VendaSyncState();
   }
 
+  /// Chamar uma vez, ao abrir o app. Começa quando o totem tem identificação, com uma folga: a
+  /// primeira chamada logo depois de abrir costuma falhar nos totens da loja (ERR-044), e a venda
+  /// que falha só tenta de novo em 90 s.
   void iniciarAgendador() {
-    if (_timer != null) return;
-    // No boot: primeiro reconcilia pagamentos presos (write-ahead F10), depois
-    // começa a drenar a fila. Assim um pedido pago-mas-não-salvo (queda entre
-    // pagar e gravar) volta pro fluxo antes de qualquer envio.
-    unawaited(resolverPendencias());
-    _agendar(const Duration(seconds: 5));
+    ref.listen(identificadoProvider, (_, identificado) {
+      if (identificado && _timer == null) {
+        _agendar(const Duration(seconds: 5));
+      }
+    }, fireImmediately: true);
   }
 
-  /// F10 — recuperação no boot. Pedidos presos em 'aguardando_pagamento' (o
+  /// F10 — recuperação ao ligar. Pedidos presos em 'aguardando_pagamento' (o
   /// totem caiu entre a aprovação e o salvamento) são reconciliados pelo status
   /// REAL no backend: aprovado → libera pro envio; recusado/cancelado/expirado/
-  /// inexistente → descarta; ainda pendente ou offline → deixa preso (o próximo
-  /// boot tenta de novo). Nunca perde dinheiro capturado, nunca envia não-pago.
+  /// inexistente → descarta; ainda pendente ou sem resposta → pergunta de novo na
+  /// próxima volta. Nunca perde dinheiro capturado, nunca envia não-pago.
   Future<void> resolverPendencias() async {
     final repo = await ref.read(orderRepositoryProvider.future);
     final api = ref.read(gogemApiProvider);
-    final presos = await repo.listarAguardandoPagamento();
-    for (final row in presos) {
-      final uuid = row['uuid'] as String;
-      try {
-        final st = await api.statusPorOrder(uuid);
-        switch (st.status) {
-          case 'approved':
-            await repo.marcarPago(uuid);
-          case 'nenhum':
-          case 'rejected':
-          case 'cancelled':
-          case 'expired':
-          case 'error':
-            await repo.marcarCancelado(uuid);
-          // 'pending' → deixa preso; a cobrança ainda pode fechar
-        }
-      } catch (_) {
-        // sem rede: deixa preso, tenta no próximo boot
+    var presos = _presos;
+    if (presos == null) {
+      // Uma leitura por ligada, dê certo ou não: uma segunda já acharia quem está pagando.
+      _presos = presos = {};
+      for (final row in await repo.listarAguardandoPagamento()) {
+        presos[row['uuid'] as String] = 0;
       }
+    }
+    for (final uuid in [...presos.keys]) {
+      var status = 'pending';
+      try {
+        status = (await api.statusPorOrder(uuid)).status;
+      } on GogemApiException {
+        // o servidor não soube dizer deste
+      } catch (_) {
+        break; // sem rede: os outros também esperariam à toa, e a fila de vendas atrás deles
+      }
+      switch (status) {
+        case 'approved':
+          await repo.marcarPago(uuid);
+        case 'nenhum':
+        case 'rejected':
+        case 'cancelled':
+        case 'expired':
+        case 'error':
+          await repo.marcarCancelado(uuid);
+        default: // 'pending': a cobrança ainda pode fechar
+          final perguntas = presos[uuid]! + 1;
+          presos[uuid] = perguntas;
+          if (perguntas < _maximoDePerguntas) continue;
+      }
+      presos.remove(uuid);
     }
     await atualizarContagem();
   }
@@ -83,11 +112,27 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
   void _agendar(Duration d) {
     _timer?.cancel();
     _timer = Timer(d, () async {
-      await drenar();
-      final prox = _falhas == 0
-          ? const Duration(seconds: 45)
-          : Duration(seconds: (45 * (1 << _falhas.clamp(0, 3))).clamp(45, 480));
-      _agendar(prox);
+      if (!ref.read(identificadoProvider)) {
+        _timer = null; // recomeça no pareamento
+        return;
+      }
+      try {
+        // Primeiro os presos: o pedido pago e não gravado volta para a fila antes do envio.
+        if (_presos?.isNotEmpty ?? true) await resolverPendencias();
+        await drenar();
+      } catch (_) {
+        _falhas++;
+        rethrow; // sobe para o relatório de erros
+      } finally {
+        // Nem um erro do banco do totem para esta rotina: a venda paga ficaria na fila até ele
+        // ser religado.
+        if (_timer != null) {
+          _agendar(_falhas == 0
+              ? const Duration(seconds: 45)
+              : Duration(
+                  seconds: (45 * (1 << _falhas.clamp(0, 3))).clamp(45, 480)));
+        }
+      }
     });
   }
 

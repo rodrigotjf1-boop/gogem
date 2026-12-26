@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
@@ -14,6 +15,8 @@ import { RolesGuard } from '../auth/roles.guard';
 import { DispositivoService } from './dispositivo.service';
 import { CreateDispositivoDto } from './dto/create-dispositivo.dto';
 import { RenomearDispositivoDto } from './dto/renomear-dispositivo.dto';
+import { SenhaDoPainelDto } from './dto/senha-do-painel.dto';
+import { SenhaDoPainelService } from './senha-do-painel.service';
 
 /**
  * Admin de dispositivos (totens) — issue #12.1. Todas as rotas exigem gerente
@@ -26,7 +29,10 @@ import { RenomearDispositivoDto } from './dto/renomear-dispositivo.dto';
 @Roles('gerente')
 @Controller('dispositivos')
 export class DispositivoController {
-  constructor(private readonly dispositivos: DispositivoService) {}
+  constructor(
+    private readonly dispositivos: DispositivoService,
+    private readonly senhaDoPainel: SenhaDoPainelService,
+  ) {}
 
   @Post()
   @ApiOkResponse({
@@ -41,6 +47,24 @@ export class DispositivoController {
   @ApiOkResponse({ description: 'Dispositivos do tenant (sem o token).' })
   list() {
     return this.dispositivos.list();
+  }
+
+  @Get('senha-do-painel')
+  @ApiOkResponse({
+    description:
+      'Se a loja já definiu a senha do painel do totem, e desde quando. Nunca a senha nem o resumo dela.',
+  })
+  situacaoDaSenha() {
+    return this.senhaDoPainel.situacao();
+  }
+
+  @Put('senha-do-painel')
+  @ApiOkResponse({
+    description:
+      'Define a senha do painel do totem para a loja inteira. Os totens ligados a recebem na sincronização (até 1 minuto).',
+  })
+  definirSenha(@Body() dto: SenhaDoPainelDto) {
+    return this.senhaDoPainel.definir(dto.senha);
   }
 
   @Patch(':id')

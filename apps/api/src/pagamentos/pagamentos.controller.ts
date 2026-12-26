@@ -41,10 +41,13 @@ export class PagamentosController {
   @Get('status/:orderId')
   @Throttle(LIMITE_DA_CONSULTA)
   @UseGuards(DeviceTokenGuard)
-  async statusPorOrder(@Param('orderId') orderId: string) {
-    const point = await this.point.statusPorOrder(orderId);
+  async statusPorOrder(
+    @DeviceCtx() ctx: DeviceUser | undefined,
+    @Param('orderId') orderId: string,
+  ) {
+    const point = await this.point.statusPorOrder(orderId, ctx?.deviceId);
     if (point) return { tipo: 'point', status: point.status };
-    const pix = await this.service.statusPixPorOrder(orderId);
+    const pix = await this.service.statusPixPorOrder(orderId, ctx?.deviceId);
     if (pix) return { tipo: 'pix', status: pix.status };
     return { tipo: 'nenhum', status: 'nenhum' };
   }

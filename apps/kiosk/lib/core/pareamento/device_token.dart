@@ -128,6 +128,13 @@ final deviceTokenProvider =
     NotifierProvider<DeviceTokenNotifier, DeviceTokenState>(
         DeviceTokenNotifier.new);
 
+/// O servidor já reconhece este totem? Falso até a identificação guardada sair do banco, ao
+/// abrir, e até o pareamento. Quem fala com o servidor por conta própria começa por aqui:
+/// antes disso a chamada só volta recusada.
+final identificadoProvider = Provider<bool>((ref) =>
+    ref.watch(deviceTokenProvider.select((t) => t.pareado)) ||
+    ref.watch(appConfigProvider).temAuth);
+
 /// Cliente usado APENAS no pareamento: fixo no host do build (a nuvem), independente do
 /// destino guardado. Separado do `gogemApiProvider` de propósito — e overridável em teste.
 final apiDePareamentoProvider = Provider<GogemApi>((ref) {
