@@ -3,11 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gogem_kiosk/core/pareamento/device_token.dart';
 import 'package:gogem_kiosk/data/api/gogem_api.dart';
+import 'package:gogem_kiosk/data/catalog/catalog_models.dart';
+import 'package:gogem_kiosk/data/catalog/catalog_repository.dart';
 import 'package:gogem_kiosk/data/catalog/catalog_sync.dart';
+import 'package:gogem_kiosk/domain/order/order_models.dart';
+import 'package:gogem_kiosk/domain/order/order_repository.dart';
+import 'package:gogem_kiosk/domain/order/venda_sync.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sqflite/sqflite.dart';
 import 'db_helper.dart';
+import 'fakes.dart';
+import 'fixtures.dart';
 
 /// ERR-047 — o totem perdia o pareamento a cada reinício.
 ///
@@ -35,6 +42,8 @@ Future<(ProviderContainer, Database)> montar(
           deviceToken: ref.watch(deviceTokenProvider).token,
           client: cliente,
         )),
+    apiDePareamentoProvider.overrideWithValue(
+        GogemApi(baseUrl: 'http://t/api/v1', bearer: '', client: cliente)),
   ]);
   return (c, db);
 }
@@ -46,6 +55,26 @@ http.Response nao401(String msg) => http.Response(
 Future<String?> tokenNoBanco(Database db) async {
   final r = await db.query('kv', where: 'chave = ?', whereArgs: ['device_token']);
   return r.isEmpty ? null : r.first['valor'] as String?;
+}
+
+/// A identificação na mão do teste, sem banco.
+class _Identificacao extends DeviceTokenNotifier {
+  set token(String? t) =>
+      state = DeviceTokenState(carregando: false, token: t);
+}
+
+/// O cardápio que não muda, sem banco (o relógio de mentira não espera o sqflite).
+class _CardapioEmDia extends Fake implements CatalogRepository {
+  @override
+  Future<int?> versaoCorrente() async => 1;
+  @override
+  Future<void> salvarAparencia(Object? aparencia) async {}
+  @override
+  Future<void> salvarFiscal(Object? fiscal) async {}
+  @override
+  Future<void> salvarPainel(Object? painel) async {}
+  @override
+  Future<bool> salvarDisponibilidade(Object? disponibilidade) async => false;
 }
 
 void main() {
@@ -95,5 +124,180 @@ void main() {
 
     expect(c.read(deviceTokenProvider).token, 'tok-novo');
     expect(await tokenNoBanco(db), 'tok-novo');
+  });
+
+  // ERR-091 — a corrida acima não apagava mais o pareamento, mas a chamada seguia perdida:
+  // o cardápio só chegava 2 minutos depois de ligar, e a conferência do pagamento preso,
+  // que era uma por ligada, nunca funcionava.
+  group('ao ligar, nada sai sem a identificação do totem', () {
+    late List<String> recusadas;
+    late List<String> atendidas;
+    late Map<String, String> pagamentos;
+    late bool semRede;
+    late int voltasDasVendas;
+
+    setUp(() {
+      recusadas = [];
+      atendidas = [];
+      pagamentos = {};
+      semRede = false;
+      voltasDasVendas = 0;
+    });
+
+    Future<http.Response> nuvem(http.Request req, ProviderContainer _) async {
+      final rota =
+          '${req.method} ${req.url.path.replaceFirst('/api/v1', '')}';
+      if (rota == 'POST /publico/dispositivos/parear') {
+        return http.Response(jsonEncode({'token': 'tok'}), 201);
+      }
+      if (req.headers['X-Device-Token'] != 'tok') {
+        recusadas.add(rota);
+        return nao401('Token de dispositivo ausente.');
+      }
+      if (semRede) throw Exception('sem rede');
+      atendidas.add(rota);
+      return http.Response(
+          jsonEncode(switch (rota) {
+            'GET /catalogo/publicado' => {'atualizado': false},
+            'POST /vendas' => {'id': 'v1', 'senha': 'T-5'},
+            _ => {
+                'tipo': 'point',
+                'status': pagamentos[req.url.pathSegments.last] ?? 'nenhum'
+              },
+          }),
+          200);
+    }
+
+    /// Na ordem do app.dart.
+    Future<void> ligar(ProviderContainer c) async {
+      c.listen(vendaSyncProvider, (antes, agora) {
+        if (antes!.enviando && !agora.enviando) voltasDasVendas++;
+      });
+      final lido = c.read(deviceTokenProvider.notifier).carregar();
+      c.read(catalogSyncProvider.notifier).iniciarAgendador();
+      c.read(vendaSyncProvider.notifier).iniciarAgendador();
+      await lido;
+    }
+
+    /// Espera a primeira volta do cardápio e a das vendas acabarem.
+    Future<void> primeiraVolta(ProviderContainer c) async {
+      for (var i = 0; i < 200; i++) {
+        final cardapio = c.read(catalogSyncProvider).status;
+        if (cardapio == SyncStatus.atualizado && voltasDasVendas > 0) return;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    PedidoLocal pedido() => PedidoLocal(itens: [
+          ItemCarrinho(
+              produto:
+                  MenuSnapshot.fromPublicadoJson(publicadoFixture).produtos[1],
+              selecoes: const {})
+        ], forma: FormaPagamento.credito);
+
+    test('o cardápio chega na hora', () async {
+      final (c, _) = await montar(nuvem, tokenGuardado: 'tok');
+      addTearDown(c.dispose);
+
+      await ligar(c);
+      await primeiraVolta(c);
+
+      expect(recusadas, isEmpty);
+      expect(atendidas, ['GET /catalogo/publicado']);
+    });
+
+    test('pagou e o totem apagou antes de gravar: ao voltar, a venda vai',
+        () async {
+      final (c, _) = await montar(nuvem, tokenGuardado: 'tok');
+      addTearDown(c.dispose);
+      final repo = await c.read(orderRepositoryProvider.future);
+      final p = pedido();
+      await repo.salvarPreCobranca(p);
+      pagamentos[p.uuid] = 'approved';
+
+      await ligar(c);
+      await primeiraVolta(c);
+
+      expect(recusadas, isEmpty);
+      expect(atendidas, contains('POST /vendas'));
+      expect(await repo.listarAguardandoPagamento(), isEmpty);
+    });
+
+    test('sem rede ao voltar, pergunta de novo, e só pelo que ficou de antes',
+        () async {
+      final (c, _) = await montar(nuvem, tokenGuardado: 'tok');
+      addTearDown(c.dispose);
+      await c.read(deviceTokenProvider.notifier).carregar();
+      final repo = await c.read(orderRepositoryProvider.future);
+      final vendas = c.read(vendaSyncProvider.notifier);
+      final deAntes = pedido();
+      await repo.salvarPreCobranca(deAntes);
+      semRede = true;
+      await vendas.resolverPendencias();
+
+      // Com a rede de volta, já há outro cliente pagando: o pedido dele está gravado, e a
+      // cobrança ainda não nasceu ("nenhum").
+      final deAgora = pedido();
+      await repo.salvarPreCobranca(deAgora);
+      semRede = false;
+      pagamentos[deAntes.uuid] = 'approved';
+      await vendas.resolverPendencias();
+
+      expect(atendidas, ['GET /pagamentos/status/${deAntes.uuid}']);
+      expect([for (final r in await repo.listarPendentes()) r['uuid']],
+          [deAntes.uuid]);
+      expect([for (final r in await repo.listarAguardandoPagamento()) r['uuid']],
+          [deAgora.uuid]);
+    });
+
+    test('pareado agora, o cardápio chega na hora', () async {
+      final (c, _) = await montar(nuvem);
+      addTearDown(c.dispose);
+      await ligar(c);
+
+      await c.read(deviceTokenProvider.notifier).parear('123456');
+      await primeiraVolta(c);
+
+      expect(recusadas, isEmpty);
+      expect(atendidas, ['GET /catalogo/publicado']);
+    });
+
+    testWidgets('perdeu o pareamento: espera calado, e recomeça no próximo',
+        (tester) async {
+      final repo = FakeOrderRepository();
+      late final ProviderContainer c;
+      c = ProviderContainer(overrides: [
+        deviceTokenProvider.overrideWith(_Identificacao.new),
+        catalogRepositoryProvider.overrideWith((_) async => _CardapioEmDia()),
+        orderRepositoryProvider.overrideWith((_) async => repo),
+        gogemApiProvider.overrideWith((ref) => GogemApi(
+              baseUrl: 'http://t/api/v1',
+              bearer: '',
+              deviceToken: ref.watch(deviceTokenProvider).token,
+              client: MockClient((req) => nuvem(req, c)),
+            )),
+      ]);
+      final totem = c.read(deviceTokenProvider.notifier) as _Identificacao;
+      c.read(catalogSyncProvider.notifier).iniciarAgendador();
+      c.read(vendaSyncProvider.notifier).iniciarAgendador();
+      await tester.pump(const Duration(hours: 1));
+      expect(atendidas, isEmpty);
+
+      totem.token = 'tok';
+      await tester.pump(Duration.zero);
+      expect(atendidas, ['GET /catalogo/publicado']);
+
+      totem.token = null;
+      await repo.salvarPedido(pedido());
+      await tester.pump(const Duration(hours: 1));
+      expect(atendidas, hasLength(1));
+
+      totem.token = 'tok';
+      await tester.pump(Duration.zero);
+      expect(atendidas.skip(1),
+          unorderedEquals(['GET /catalogo/publicado', 'POST /vendas']));
+      expect(recusadas, isEmpty);
+      c.dispose();
+    });
   });
 }

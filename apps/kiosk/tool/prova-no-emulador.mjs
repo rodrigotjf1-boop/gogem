@@ -41,6 +41,7 @@ const api = {
   /** O `painel` da sincronização; sem ele, o totem fica com a senha que tem. */
   painel: undefined,
   sincronizacoes: 0,
+  semToken: [],
   codigos: [],
   sinais: [],
   avisos: [],
@@ -83,8 +84,12 @@ const servidor = createServer((req, res) => {
       api.codigos.push(corpo.codigo);
       return responder(201, { token: TOKEN });
     }
-    // Sem o token, o totem perdeu o pareamento na troca de versão: os passos param de receber sinal.
-    if (req.headers['x-device-token'] !== TOKEN) return responder(401, { message: 'sem o token' });
+    // Sem o token, o totem perdeu o pareamento na troca de versão (os passos param de receber sinal)
+    // ou falou antes de ler a identificação guardada (ERR-091, conferido no fim).
+    if (req.headers['x-device-token'] !== TOKEN) {
+      api.semToken.push(rota);
+      return responder(401, { message: 'sem o token' });
+    }
     switch (rota) {
       case 'GET /kiosk/latest':
         return responder(200, api.versao);
@@ -489,6 +494,11 @@ async function prova() {
     );
     await sinalDa(48, 'confirmacao');
     conferir((await adb('uninstall', PACOTE)).includes('Success'), 'o app desinstalado');
+  });
+
+  await passo('em todas as vezes que abriu, o totem só falou depois de se identificar', async () => {
+    const saiu = [...new Set(api.semToken)].join(', ') || 'nada';
+    conferir(saiu === 'nada', `saiu sem a identificação: ${saiu}`);
   });
 }
 

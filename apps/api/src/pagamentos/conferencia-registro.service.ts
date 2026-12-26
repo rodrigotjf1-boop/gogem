@@ -135,11 +135,32 @@ export class ConferenciaRegistro {
    * O mesmo, para o totem que acabou de reiniciar (ver `LIMITE_DA_RECUPERACAO_MS`). Ele só pergunta
    * pelo que ficou SEM resposta do pagamento: se nunca soube do "aprovado", a venda não foi enviada a
    * lugar nenhum — nem ao servidor da loja.
+   *
+   * Cobrança velha e sem linha aqui é de antes desta conferência (25/12/2026): também não vira
+   * pedido. A linha nasce "avisada" para a rotina contar o caso a uma pessoa, sem devolver sozinha:
+   * a loja pode já ter resolvido no balcão.
    */
-  async avisarNaRecuperacao(orderId: string): Promise<boolean> {
+  async avisarNaRecuperacao(
+    meio: MeioDaCobranca,
+    cobranca: { orderId: string; amountCents: number; createdAt: Date },
+    totemId?: string,
+  ): Promise<boolean> {
+    const { orderId, amountCents, createdAt } = cobranca;
     const c = await this.prisma.pagamentoConferencia.findFirst({
       where: { orderId },
     });
+    if (!c && Date.now() - createdAt.getTime() > LIMITE_DA_RECUPERACAO_MS) {
+      await this.criar({
+        orderId,
+        meio,
+        amountCents,
+        dispositivoId: totemId ?? null,
+        avisadoEm: createdAt,
+        proximaEm: new Date(),
+        createdAt,
+      });
+      return false;
+    }
     if (
       c?.avisadoEm &&
       !c.desistiuEm &&

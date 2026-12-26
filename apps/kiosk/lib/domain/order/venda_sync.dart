@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/pareamento/device_token.dart';
 import '../../data/api/gogem_api.dart';
 import '../../data/catalog/catalog_sync.dart' show gogemApiProvider;
 import '../../printing/fila_impressao.dart';
@@ -34,32 +35,37 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
   Timer? _timer;
   int _falhas = 0;
 
+  /// Os pedidos que a última ligada deixou em 'aguardando_pagamento', até o servidor dizer o
+  /// destino de cada um. Só eles: o de quem está pagando AGORA também fica nessa situação,
+  /// antes de a cobrança nascer, e perguntar por ele o cancelaria no meio da venda.
+  List<String>? _presos;
+
   @override
   VendaSyncState build() {
     ref.onDispose(() => _timer?.cancel());
     return const VendaSyncState();
   }
 
+  /// Chamar uma vez, ao abrir o app. Começa quando o totem tem identificação.
   void iniciarAgendador() {
-    if (_timer != null) return;
-    // No boot: primeiro reconcilia pagamentos presos (write-ahead F10), depois
-    // começa a drenar a fila. Assim um pedido pago-mas-não-salvo (queda entre
-    // pagar e gravar) volta pro fluxo antes de qualquer envio.
-    unawaited(resolverPendencias());
-    _agendar(const Duration(seconds: 5));
+    ref.listen(identificadoProvider, (_, identificado) {
+      if (identificado && _timer == null) _agendar(Duration.zero);
+    }, fireImmediately: true);
   }
 
-  /// F10 — recuperação no boot. Pedidos presos em 'aguardando_pagamento' (o
+  /// F10 — recuperação ao ligar. Pedidos presos em 'aguardando_pagamento' (o
   /// totem caiu entre a aprovação e o salvamento) são reconciliados pelo status
   /// REAL no backend: aprovado → libera pro envio; recusado/cancelado/expirado/
-  /// inexistente → descarta; ainda pendente ou offline → deixa preso (o próximo
-  /// boot tenta de novo). Nunca perde dinheiro capturado, nunca envia não-pago.
+  /// inexistente → descarta; ainda pendente ou sem resposta → pergunta de novo na
+  /// próxima volta. Nunca perde dinheiro capturado, nunca envia não-pago.
   Future<void> resolverPendencias() async {
     final repo = await ref.read(orderRepositoryProvider.future);
     final api = ref.read(gogemApiProvider);
-    final presos = await repo.listarAguardandoPagamento();
-    for (final row in presos) {
-      final uuid = row['uuid'] as String;
+    final presos = _presos ??= [
+      for (final row in await repo.listarAguardandoPagamento())
+        row['uuid'] as String
+    ];
+    for (final uuid in [...presos]) {
       try {
         final st = await api.statusPorOrder(uuid);
         switch (st.status) {
@@ -71,10 +77,12 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
           case 'expired':
           case 'error':
             await repo.marcarCancelado(uuid);
-          // 'pending' → deixa preso; a cobrança ainda pode fechar
+          default: // 'pending': a cobrança ainda pode fechar
+            continue;
         }
+        presos.remove(uuid);
       } catch (_) {
-        // sem rede: deixa preso, tenta no próximo boot
+        // sem resposta: fica para a próxima volta
       }
     }
     await atualizarContagem();
@@ -83,6 +91,12 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
   void _agendar(Duration d) {
     _timer?.cancel();
     _timer = Timer(d, () async {
+      if (!ref.read(identificadoProvider)) {
+        _timer = null; // recomeça no pareamento
+        return;
+      }
+      // Primeiro os presos: o pedido pago e não gravado volta para a fila antes do envio.
+      if (_presos?.isNotEmpty ?? true) await resolverPendencias();
       await drenar();
       final prox = _falhas == 0
           ? const Duration(seconds: 45)

@@ -116,15 +116,20 @@ class CatalogSyncNotifier extends Notifier<SyncState> {
     return const SyncState();
   }
 
-  /// Chamar uma vez no boot do app (idempotente).
+  /// Chamar uma vez, ao abrir o app. Sincroniza assim que o totem tem identificação (a
+  /// guardada, ou a de um pareamento agora) e, daí em diante, de minuto em minuto.
   void iniciarAgendador() {
-    if (_timer != null) return;
-    _agendar(Duration.zero);
+    ref.listen(identificadoProvider, (_, identificado) {
+      if (!identificado) return;
+      _falhasSeguidas = 0;
+      _agendar(Duration.zero);
+    }, fireImmediately: true);
   }
 
   void _agendar(Duration atraso) {
     _timer?.cancel();
     _timer = Timer(atraso, () async {
+      if (!ref.read(identificadoProvider)) return; // recomeça no pareamento
       await sincronizar();
       // backoff exponencial em falha (60s, 2min, 4min... teto 10min)
       final mult = 1 << _falhasSeguidas.clamp(0, 4);
