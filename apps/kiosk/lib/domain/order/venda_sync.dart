@@ -36,13 +36,21 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
   int _falhas = 0;
 
   /// Os pedidos que a última ligada deixou em 'aguardando_pagamento', até o servidor dizer o
-  /// destino de cada um. Só eles: o de quem está pagando AGORA também fica nessa situação,
-  /// antes de a cobrança nascer, e perguntar por ele o cancelaria no meio da venda.
-  List<String>? _presos;
+  /// destino de cada um, e quantas vezes ele não soube. Só eles: o de quem está pagando AGORA
+  /// também fica nessa situação, antes de a cobrança nascer, e perguntar por ele o cancelaria
+  /// no meio da venda.
+  Map<String, int>? _presos;
+
+  /// Meia hora de perguntas por ligada. Depois disso o servidor já não deixa o pedido virar
+  /// venda (`LIMITE_DA_RECUPERACAO_MS`), e perguntar não muda mais nada.
+  static const _maximoDePerguntas = 40;
 
   @override
   VendaSyncState build() {
-    ref.onDispose(() => _timer?.cancel());
+    ref.onDispose(() {
+      _timer?.cancel();
+      _timer = null;
+    });
     return const VendaSyncState();
   }
 
@@ -61,29 +69,38 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
   Future<void> resolverPendencias() async {
     final repo = await ref.read(orderRepositoryProvider.future);
     final api = ref.read(gogemApiProvider);
-    final presos = _presos ??= [
-      for (final row in await repo.listarAguardandoPagamento())
-        row['uuid'] as String
-    ];
-    for (final uuid in [...presos]) {
-      try {
-        final st = await api.statusPorOrder(uuid);
-        switch (st.status) {
-          case 'approved':
-            await repo.marcarPago(uuid);
-          case 'nenhum':
-          case 'rejected':
-          case 'cancelled':
-          case 'expired':
-          case 'error':
-            await repo.marcarCancelado(uuid);
-          default: // 'pending': a cobrança ainda pode fechar
-            continue;
-        }
-        presos.remove(uuid);
-      } catch (_) {
-        // sem resposta: fica para a próxima volta
+    var presos = _presos;
+    if (presos == null) {
+      // Uma leitura por ligada, dê certo ou não: uma segunda já acharia quem está pagando.
+      _presos = presos = {};
+      for (final row in await repo.listarAguardandoPagamento()) {
+        presos[row['uuid'] as String] = 0;
       }
+    }
+    for (final uuid in [...presos.keys]) {
+      var status = 'pending';
+      try {
+        status = (await api.statusPorOrder(uuid)).status;
+      } on GogemApiException {
+        // o servidor não soube dizer deste
+      } catch (_) {
+        break; // sem rede: os outros também esperariam à toa, e a fila de vendas atrás deles
+      }
+      switch (status) {
+        case 'approved':
+          await repo.marcarPago(uuid);
+        case 'nenhum':
+        case 'rejected':
+        case 'cancelled':
+        case 'expired':
+        case 'error':
+          await repo.marcarCancelado(uuid);
+        default: // 'pending': a cobrança ainda pode fechar
+          final perguntas = presos[uuid]! + 1;
+          presos[uuid] = perguntas;
+          if (perguntas < _maximoDePerguntas) continue;
+      }
+      presos.remove(uuid);
     }
     await atualizarContagem();
   }
@@ -95,13 +112,23 @@ class VendaSyncNotifier extends Notifier<VendaSyncState> {
         _timer = null; // recomeça no pareamento
         return;
       }
-      // Primeiro os presos: o pedido pago e não gravado volta para a fila antes do envio.
-      if (_presos?.isNotEmpty ?? true) await resolverPendencias();
-      await drenar();
-      final prox = _falhas == 0
-          ? const Duration(seconds: 45)
-          : Duration(seconds: (45 * (1 << _falhas.clamp(0, 3))).clamp(45, 480));
-      _agendar(prox);
+      try {
+        // Primeiro os presos: o pedido pago e não gravado volta para a fila antes do envio.
+        if (_presos?.isNotEmpty ?? true) await resolverPendencias();
+        await drenar();
+      } catch (_) {
+        _falhas++;
+        rethrow; // sobe para o relatório de erros
+      } finally {
+        // Nem um erro do banco do totem para esta rotina: a venda paga ficaria na fila até ele
+        // ser religado.
+        if (_timer != null) {
+          _agendar(_falhas == 0
+              ? const Duration(seconds: 45)
+              : Duration(
+                  seconds: (45 * (1 << _falhas.clamp(0, 3))).clamp(45, 480)));
+        }
+      }
     });
   }
 

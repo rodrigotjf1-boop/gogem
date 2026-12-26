@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,7 +64,18 @@ class _Identificacao extends DeviceTokenNotifier {
       state = DeviceTokenState(carregando: false, token: t);
 }
 
-/// O cardápio que não muda, sem banco (o relógio de mentira não espera o sqflite).
+/// A primeira leitura do banco falha.
+class _BancoOcupado extends FakeOrderRepository {
+  var _leituras = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> listarAguardandoPagamento() async {
+    if (_leituras++ == 0) throw StateError('banco ocupado');
+    return super.listarAguardandoPagamento();
+  }
+}
+
+/// O cardápio que não muda.
 class _CardapioEmDia extends Fake implements CatalogRepository {
   @override
   Future<int?> versaoCorrente() async => 1;
@@ -262,9 +274,8 @@ void main() {
       expect(atendidas, ['GET /catalogo/publicado']);
     });
 
-    testWidgets('perdeu o pareamento: espera calado, e recomeça no próximo',
-        (tester) async {
-      final repo = FakeOrderRepository();
+    /// Sem banco: o relógio de mentira não espera o sqflite.
+    (ProviderContainer, _Identificacao) semBanco(FakeOrderRepository repo) {
       late final ProviderContainer c;
       c = ProviderContainer(overrides: [
         deviceTokenProvider.overrideWith(_Identificacao.new),
@@ -277,7 +288,34 @@ void main() {
               client: MockClient((req) => nuvem(req, c)),
             )),
       ]);
-      final totem = c.read(deviceTokenProvider.notifier) as _Identificacao;
+      return (c, c.read(deviceTokenProvider.notifier) as _Identificacao);
+    }
+
+    testWidgets('erro no banco do totem: a venda guardada vai na volta seguinte',
+        (tester) async {
+      final repo = _BancoOcupado();
+      final (c, totem) = semBanco(repo);
+      totem.token = 'tok';
+      await repo.salvarPedido(pedido());
+      final erros = <Object>[];
+
+      runZonedGuarded(
+          () => c.read(vendaSyncProvider.notifier).iniciarAgendador(),
+          (e, _) => erros.add(e));
+      await tester.pump(Duration.zero);
+      expect(erros, hasLength(1), reason: 'sobe para o relatório de erros');
+      expect(atendidas, isEmpty);
+
+      await tester.pump(const Duration(seconds: 90));
+      expect(atendidas, ['POST /vendas']);
+      expect(erros, hasLength(1));
+      c.dispose();
+    });
+
+    testWidgets('perdeu o pareamento: espera calado, e recomeça no próximo',
+        (tester) async {
+      final repo = FakeOrderRepository();
+      final (c, totem) = semBanco(repo);
       c.read(catalogSyncProvider.notifier).iniciarAgendador();
       c.read(vendaSyncProvider.notifier).iniciarAgendador();
       await tester.pump(const Duration(hours: 1));
