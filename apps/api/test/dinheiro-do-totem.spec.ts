@@ -284,7 +284,7 @@ describe('cartão na maquininha', () => {
 
 describe('o totem que reinicia pergunta pelo que ficou no meio', () => {
   const recuperar = (orderId: string) =>
-    l.totem(() => l.point.statusPorOrder(orderId));
+    l.totem(() => l.point.statusPorOrder(orderId, 'totem-1'));
 
   it('poucos minutos depois: "aprovado", e a venda segue', async () => {
     await cobrarNoCartao('o1');
@@ -328,6 +328,37 @@ describe('o totem que reinicia pergunta pelo que ficou no meio', () => {
     await l.passar(HORA, MIN);
     expect(l.mp.comALoja('o1')).toBe(1000);
   });
+
+  it.each(['cartão', 'PIX'])(
+    '%s pago semanas atrás, antes de existir a conferência: não vira pedido, e uma pessoa fica sabendo',
+    async (meio) => {
+      if (meio === 'PIX') {
+        await cobrarNoPix('o1');
+        l.mp.pagarPix('o1');
+      } else {
+        await cobrarNoCartao('o1');
+        l.mp.passarCartao('o1');
+      }
+      l.banco.linhas.pagamentoConferencia.length = 0;
+      vi.setSystemTime(Date.now() + 20 * 24 * HORA);
+
+      const resposta = await (meio === 'PIX'
+        ? l.totem(() => l.pix.statusPixPorOrder('o1', 'totem-1'))
+        : recuperar('o1'));
+      await l.passar(10 * MIN);
+
+      expect(resposta?.status).toBe('cancelled');
+      expect(l.avisos()).toEqual([
+        'Pagamento de R$ 10,00 aprovado no totem e a venda não chegou — confira com o cliente',
+      ]);
+      expect(l.conferencia('o1')).toMatchObject({
+        desfecho: 'manual',
+        dispositivoId: 'totem-1',
+      });
+      // A loja pode já ter devolvido no balcão: nada volta sozinho.
+      expect(l.mp.comALoja('o1')).toBe(1000);
+    },
+  );
 });
 
 describe('PIX', () => {

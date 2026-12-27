@@ -13,6 +13,7 @@ import '../../data/update/updater.dart';
 import '../../domain/order/venda_sync.dart';
 import '../../printing/fila_impressao.dart';
 import '../../printing/printer_providers.dart';
+import 'porta_do_painel.dart';
 
 /// Em que pé está a atualização, numa linha do painel.
 @visibleForTesting
@@ -45,7 +46,7 @@ String fraseDaAtualizacao(Atualizacao a) {
   return '${nova.versionName}: $situacao';
 }
 
-/// Painel administrativo (F5) — acessível só via PIN embaralhado.
+/// Painel administrativo (F5) — acessível só com a senha, no teclado embaralhado.
 /// Paridade+ com o baseline do mercado: diagnósticos, sync, teste de
 /// impressora, DRENAGEM DA FILA DE REIMPRESSÃO, envio de vendas e saída
 /// controlada do modo kiosk.
@@ -192,6 +193,7 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> {
     final vendas = ref.watch(vendaSyncProvider);
     final cfg = ref.watch(appConfigProvider);
     final atualizacao = ref.watch(atualizacaoProvider);
+    final senha = ref.watch(senhaDoPainelProvider);
     return Scaffold(
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(24), children: [
@@ -224,6 +226,14 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> {
               alerta: atualizacao.situacao == SituacaoDaAtualizacao.falhou ||
                   atualizacao.modo == ModoInstalacao.semPermissao,
               key: const ValueKey('info-atualizacao')),
+          if (senha.hasValue)
+            _Info(
+                'Senha do painel',
+                senha.value == null
+                    ? 'de fábrica · defina a da loja em Auto atendimentos'
+                    : 'da loja',
+                alerta: senha.value == null,
+                key: const ValueKey('info-senha')),
           const SizedBox(height: 24),
           _Botao('SINCRONIZAR CARDÁPIO', _ocupado,
               key: const ValueKey('acao-sync'),

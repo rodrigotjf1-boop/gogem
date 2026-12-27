@@ -64,3 +64,10 @@ const publicadoFixture = <String, dynamic>{
     ]
   }
 };
+
+/// A senha do painel "480617" como a API a manda (o mesmo caso de senha-do-painel.spec.ts).
+const senhaDaLojaFixture = <String, Object?>{
+  'sal': 'AAECAwQFBgcICQoLDA0ODw==',
+  'iteracoes': 2000,
+  'resumo': 'iA3+2DAwJNXqM3puQdivYEDnqTtZ2K/DodkyxLn2OUM=',
+};

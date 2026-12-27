@@ -7,7 +7,7 @@
 // que ele conta. O app, o Android e a instalação são de verdade. O primeiro passo que falhar para
 // tudo e deixa a foto da tela, o log do Android e os últimos sinais do totem.
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, join } from 'node:path';
@@ -28,6 +28,7 @@ const TELA = `${PACOTE}/.MainActivity`;
 const MENU_DE_FABRICA = 'com.android.launcher3/.uioverrides.QuickstepLauncher';
 const PORTA = 8787; // o mesmo de prova-montar-apks.sh
 const PIN = '1234'; // idem
+const SENHA_DA_LOJA = '480617';
 const TOKEN = 'token-da-prova';
 const TOOL = dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +38,10 @@ const api = {
   /** O que GET /kiosk/latest devolve. */
   versao: null,
   vez: { vez: true, motivo: null },
+  /** O `painel` da sincronização; sem ele, o totem fica com a senha que tem. */
+  painel: undefined,
+  sincronizacoes: 0,
+  semToken: [],
   codigos: [],
   sinais: [],
   avisos: [],
@@ -79,8 +84,12 @@ const servidor = createServer((req, res) => {
       api.codigos.push(corpo.codigo);
       return responder(201, { token: TOKEN });
     }
-    // Sem o token, o totem perdeu o pareamento na troca de versão: os passos param de receber sinal.
-    if (req.headers['x-device-token'] !== TOKEN) return responder(401, { message: 'sem o token' });
+    // Sem o token, o totem perdeu o pareamento na troca de versão (os passos param de receber sinal)
+    // ou falou antes de ler a identificação guardada (ERR-091, conferido no fim).
+    if (req.headers['x-device-token'] !== TOKEN) {
+      api.semToken.push(rota);
+      return responder(401, { message: 'sem o token' });
+    }
     switch (rota) {
       case 'GET /kiosk/latest':
         return responder(200, api.versao);
@@ -94,7 +103,8 @@ const servidor = createServer((req, res) => {
         api.avisos.push(corpo);
         return responder(201, { ok: true });
       case 'GET /catalogo/publicado':
-        return responder(200, { atualizado: false });
+        api.sincronizacoes++;
+        return responder(200, { atualizado: false, painel: api.painel });
       default:
         return responder(404, { message: `a prova não tem ${rota}` });
     }
@@ -135,7 +145,8 @@ async function estado() {
 
 /** O que dá para tocar na tela, das janelas do Android também. */
 async function naTela() {
-  await sh('uiautomator dump --windows /sdcard/tela.xml');
+  // Sem conseguir ler, o Android não avisa e deixa o arquivo da leitura anterior.
+  await sh('rm -f /sdcard/tela.xml; uiautomator dump --windows /sdcard/tela.xml');
   const xml = await sh('cat /sdcard/tela.xml');
   return [...xml.matchAll(/<node\b([^>]*)>/g)].map(([, atributos]) => {
     const ler = (nome) => new RegExp(`\\s${nome}="([^"]*)"`).exec(atributos)?.[1] ?? '';
@@ -153,8 +164,8 @@ const comId = (id) => (n) => n.id === id;
 
 const tocarNo = (n) => sh(`input tap ${n.x} ${n.y}`);
 
-async function tocar(oque, achar) {
-  const no = await esperar(`aparecer ${oque}`, 60, async () =>
+async function tocar(oque, achar, segundos = 60) {
+  const no = await esperar(`aparecer ${oque}`, segundos, async () =>
     (await naTela().catch(() => [])).find(achar),
   );
   await tocarNo(no);
@@ -263,31 +274,49 @@ const sinalDa = (versao, modo) =>
 
 const tocarNoCanto = () => sh('for i in 1 2 3 4 5; do input tap 100 100; done');
 
-async function abrirPainel() {
+async function abrirPorta() {
   // Com o totem ainda abrindo, os toques se perdem.
   await esperar('a tela de descanso', 60, async () =>
     (await naTela().catch(() => [])).some((n) => n.texto.startsWith('TOQUE PARA PEDIR')),
   );
   await tocarNoCanto();
-  const teclas = await esperar('o teclado do PIN', 60, async () => {
+}
+
+/** Toca os números na porta do painel e espera o que tem de aparecer. */
+async function digitarNaPorta(senha, aparece) {
+  const teclas = await esperar('o teclado da porta', 60, async () => {
     const nos = await naTela().catch(() => []);
-    const achadas = [...PIN].map((d) => nos.find(comTexto(d)));
+    const achadas = [...senha].map((d) => nos.find(comTexto(d)));
     return achadas.every(Boolean) && achadas;
   });
   for (const t of teclas) await tocarNo(t);
-  await esperar('o painel do totem', 60, async () =>
-    (await naTela().catch(() => [])).some(comTexto('PAINEL DO TOTEM')),
+  await esperar(`"${aparece}"`, 60, async () =>
+    (await naTela().catch(() => [])).some(comTexto(aparece)),
   );
 }
 
+async function abrirPainel(senha = PIN) {
+  await abrirPorta();
+  await digitarNaPorta(senha, 'PAINEL DO TOTEM');
+}
+
+/** Rola o painel até o fim e só então toca: num botão pela metade, na borda da tela, o toque se perde. */
 async function tocarNoPainel(texto) {
+  let antes;
   for (let i = 0; i < 8; i++) {
     const no = (await naTela().catch(() => [])).find(comTexto(texto));
-    if (no) return tocarNo(no);
+    if (no && no.y === antes?.y) {
+      console.log(`  toque em "${texto}", em ${no.x}, ${no.y}`);
+      return tocarNo(no);
+    }
+    antes = no;
     await sh('input swipe 540 1300 540 700 400');
   }
   throw new Error(`não achei "${texto}" no painel`);
 }
+
+/** Menos que o minuto sem toque em que o totem volta ao descanso: se falhar, a tela ainda conta por quê. */
+const NA_PERGUNTA = 25;
 
 async function prova() {
   await new Promise((pronto) => servidor.listen(PORTA, '0.0.0.0', pronto));
@@ -433,11 +462,31 @@ async function prova() {
     await cairEVoltar('o app quebrar', 48);
   });
 
+  await passo('a senha da loja chega na sincronização, e a de fábrica deixa de abrir', async () => {
+    const sal = randomBytes(16);
+    api.painel = {
+      senha: {
+        sal: sal.toString('base64'),
+        iteracoes: 2000,
+        resumo: pbkdf2Sync(SENHA_DA_LOJA, sal, 2000, 32, 'sha256').toString('base64'),
+      },
+    };
+    const jaFeitas = api.sincronizacoes;
+    await esperar('a sincronização', 90, () => api.sincronizacoes > jaFeitas);
+    await dormir(2000);
+    await abrirPorta();
+    await digitarNaPorta(PIN.padEnd(SENHA_DA_LOJA.length, '0'), 'Senha errada');
+    await foto('senha-errada');
+    await digitarNaPorta(SENHA_DA_LOJA, 'PAINEL DO TOTEM');
+    conferir(true, 'a de fábrica foi recusada, e a da loja abriu o painel');
+    await tocar('o botão VOLTAR AO TOTEM', comTexto('VOLTAR AO TOTEM'));
+  });
+
   await passo('a manutenção solta a tela, e o botão Início prende de novo', async () => {
-    await abrirPainel();
+    await abrirPainel(SENHA_DA_LOJA);
     await foto('painel');
     await tocarNoPainel('SAIR DO MODO KIOSK (manutenção)');
-    await tocar('o botão SAIR', comTexto('SAIR'));
+    await tocar('o botão SAIR', comTexto('SAIR'), NA_PERGUNTA);
     await esperar('as Configurações do Android', 30, async () =>
       (await estado()).naFrente?.startsWith('com.android.settings/'),
     );
@@ -449,12 +498,17 @@ async function prova() {
 
   await passo('o aparelho devolvido volta a pedir o toque e deixa desinstalar', async () => {
     await tocarNoPainel('DEVOLVER O APARELHO (deixa de atualizar sozinho)');
-    await tocar('o botão DEVOLVER', comTexto('DEVOLVER'));
+    await tocar('o botão DEVOLVER', comTexto('DEVOLVER'), NA_PERGUNTA);
     await esperar('o Android sem dono', 30, async () =>
       !(await sh('dumpsys device_policy')).includes(`package=${PACOTE}`),
     );
     await sinalDa(48, 'confirmacao');
     conferir((await adb('uninstall', PACOTE)).includes('Success'), 'o app desinstalado');
+  });
+
+  await passo('em todas as vezes que abriu, o totem só falou depois de se identificar', async () => {
+    const saiu = [...new Set(api.semToken)].join(', ') || 'nada';
+    conferir(saiu === 'nada', `saiu sem a identificação: ${saiu}`);
   });
 }
 
@@ -471,7 +525,8 @@ async function guardarOQueAconteceu() {
     writeFileSync(join(FOTOS, nome), guardado[nome]);
   }
   const nos = await naTela().catch((e) => [{ texto: `sem leitura da tela: ${e.message}` }]);
-  console.error('na tela:', JSON.stringify(nos.map((n) => n.texto).filter(Boolean)));
+  const legiveis = nos.filter((n) => n.texto).map((n) => `${n.texto} (${n.x}, ${n.y})`);
+  console.error('na tela:', JSON.stringify(legiveis));
   console.error('último estado:', JSON.stringify(await estado().catch(() => null)));
   console.error('últimos sinais:', JSON.stringify(api.sinais.slice(-4), null, 1));
   console.error('últimos avisos:', JSON.stringify(api.avisos.slice(-4), null, 1));

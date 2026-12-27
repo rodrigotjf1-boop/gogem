@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
+import '../../domain/painel/senha_do_painel.dart';
 import 'catalog_models.dart';
 
 /// Persistência do catálogo. Mantém as 3 últimas versões (auditoria/rollback
@@ -46,6 +47,33 @@ class CatalogRepository {
     final r = await _db.query('kv', where: 'chave = ?', whereArgs: ['fiscal']);
     if (r.isEmpty) return null;
     return jsonDecode(r.first['valor'] as String);
+  }
+
+  /// A senha do painel da loja (só o resumo), para a porta conferir sem rede. `senha` nula =
+  /// a loja não tem a dela. Resposta sem o campo (servidor da loja, API antiga) ou que não
+  /// dá para usar mantém a última: o totem nunca volta sozinho para a senha de fábrica.
+  Future<void> salvarPainel(Object? painel) async {
+    if (painel is! Map || !painel.containsKey('senha')) return;
+    final senha = painel['senha'];
+    if (senha == null) {
+      await _db.delete('kv', where: 'chave = ?', whereArgs: ['senha_do_painel']);
+    } else if (SenhaDoPainel.deJson(senha) != null) {
+      await _db.insert(
+        'kv',
+        {'chave': 'senha_do_painel', 'valor': jsonEncode(senha)},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+  }
+
+  /// Nulo = a loja não definiu a dela. Guardada e ilegível é erro, não "sem senha": senão a
+  /// de fábrica voltaria a abrir.
+  Future<SenhaDoPainel?> carregarSenhaDoPainel() async {
+    final r = await _db
+        .query('kv', where: 'chave = ?', whereArgs: ['senha_do_painel']);
+    if (r.isEmpty) return null;
+    return SenhaDoPainel.deJson(jsonDecode(r.first['valor'] as String)) ??
+        (throw const FormatException('senha do painel ilegível'));
   }
 
   /// Disponibilidade ao vivo (o que está pausado no painel) — LIVE como a aparência.

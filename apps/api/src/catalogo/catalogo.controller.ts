@@ -6,6 +6,7 @@ import { JwtOrDeviceGuard } from '../auth/jwt-or-device.guard';
 import type { AuthenticatedUser } from '../auth/jwt.strategy';
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
+import { SenhaDoPainelService } from '../dispositivo/senha-do-painel.service';
 import { CatalogoPublicacaoService } from './catalogo-publicacao.service';
 import { PublicadoQuery } from './dto/publicado.query';
 
@@ -22,7 +23,10 @@ import { PublicadoQuery } from './dto/publicado.query';
 @ApiBearerAuth()
 @Controller('catalogo')
 export class CatalogoController {
-  constructor(private readonly publicacao: CatalogoPublicacaoService) {}
+  constructor(
+    private readonly publicacao: CatalogoPublicacaoService,
+    private readonly senhaDoPainel: SenhaDoPainelService,
+  ) {}
 
   @Post('publicar')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -49,7 +53,13 @@ export class CatalogoController {
     description:
       'Última versão publicada (JWT ou X-Device-Token). Com ?desde, checa se o cliente está em dia.',
   })
-  getPublicado(@Query() query: PublicadoQuery) {
-    return this.publicacao.getPublicado(query.desde);
+  async getPublicado(
+    @Query() query: PublicadoQuery,
+    @CurrentUser() quem?: AuthenticatedUser,
+  ) {
+    const publicado = await this.publicacao.getPublicado(query.desde);
+    // A senha do painel vai só ao totem: quem está logado nem fica sabendo do resumo.
+    if (quem?.papel !== 'dispositivo') return publicado;
+    return { ...publicado, painel: await this.senhaDoPainel.paraOTotem() };
   }
 }

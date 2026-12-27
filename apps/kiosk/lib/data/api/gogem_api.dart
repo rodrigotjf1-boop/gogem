@@ -7,7 +7,8 @@ import 'repete_na_conexao.dart';
 sealed class PublicadoResult {}
 
 class MenuJaAtualizado extends PublicadoResult {
-  MenuJaAtualizado(this.aparenciaJson, {this.fiscalJson, this.disponibilidadeJson});
+  MenuJaAtualizado(this.aparenciaJson,
+      {this.fiscalJson, this.disponibilidadeJson, this.painelJson});
 
   /// Aparência (por loja) — vem LIVE em toda resposta, mesmo sem catálogo novo.
   final Object? aparenciaJson;
@@ -17,11 +18,14 @@ class MenuJaAtualizado extends PublicadoResult {
 
   /// O que está pausado AGORA no painel (nuvem) — LIVE, por cima do retrato publicado.
   final Object? disponibilidadeJson;
+
+  /// A senha do painel do totem (o resumo), também LIVE.
+  final Object? painelJson;
 }
 
 class MenuAtualizado extends PublicadoResult {
   MenuAtualizado(this.body, this.snapshot, this.aparenciaJson,
-      {this.fiscalJson, this.disponibilidadeJson});
+      {this.fiscalJson, this.disponibilidadeJson, this.painelJson});
 
   /// Corpo bruto (persistido como fonte da verdade local).
   final Map<String, dynamic> body;
@@ -35,6 +39,9 @@ class MenuAtualizado extends PublicadoResult {
 
   /// Disponibilidade ao vivo (nuvem).
   final Object? disponibilidadeJson;
+
+  /// A senha do painel do totem (o resumo).
+  final Object? painelJson;
 }
 
 class GogemApiException implements Exception {
@@ -205,13 +212,18 @@ class GogemApi {
     final aparencia = body is Map ? body['aparencia'] : null;
     final fiscal = body is Map ? body['fiscal'] : null;
     final disponibilidade = body is Map ? body['disponibilidade'] : null;
+    final painel = body is Map ? body['painel'] : null;
     if (body is Map && body['atualizado'] == false) {
       return MenuJaAtualizado(aparencia,
-          fiscalJson: fiscal, disponibilidadeJson: disponibilidade);
+          fiscalJson: fiscal,
+          disponibilidadeJson: disponibilidade,
+          painelJson: painel);
     }
     if (body is Map<String, dynamic>) {
       return MenuAtualizado(body, MenuSnapshot.fromPublicadoJson(body), aparencia,
-          fiscalJson: fiscal, disponibilidadeJson: disponibilidade);
+          fiscalJson: fiscal,
+          disponibilidadeJson: disponibilidade,
+          painelJson: painel);
     }
     throw GogemApiException(200, 'corpo inesperado');
   }

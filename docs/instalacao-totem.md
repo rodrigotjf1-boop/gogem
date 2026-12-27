@@ -80,6 +80,22 @@ flutter build apk --release --split-per-abi \
 3. **Confirmação:** o totem sai do "aguardando pareamento" e sincroniza o
    cardápio (badge de sync no catálogo).
 
+### 4.1 Senha do painel do totem
+
+O painel do totem abre com 5 toques no canto superior esquerdo da tela de
+descanso e pede uma senha, a mesma em todos os totens da loja.
+
+1. Em **Admin → Auto atendimentos**, no cartão **Senha do painel do totem**,
+   clique em **Definir senha** e escolha 6 números. Anote antes de salvar: ela
+   não aparece de novo.
+2. O totem ligado recebe a senha em até 1 minuto. Daí em diante só ela abre o
+   painel, mesmo sem internet; a de fábrica deixa de valer.
+3. O cartão diz quais totens ainda abrem com a de fábrica: a senha da loja vale
+   a partir do app 0.6.15.
+
+Cinco erros seguidos travam a porta por 1 minuto; se continuarem, por 2, 4, 8 e
+15. Esqueceu a senha? **Trocar senha**, no mesmo cartão, com o totem na internet.
+
 ---
 
 ## 5. Integração com o Regem (opcional)
@@ -248,6 +264,7 @@ clique). Aplica no próximo sync do totem.
 
 - [ ] `gogem-api` no ar, migrations aplicadas.
 - [ ] APK instalado e **pareado** (sincroniza o cardápio).
+- [ ] Senha do painel definida pela loja (§4.1).
 - [ ] Totem preparado para atualizar sozinho (§8.1).
 - [ ] Catálogo com produtos e fotos (Regem importado, se usar).
 - [ ] PIX: "Conexão ok" + QR aparece no totem (ou sandbox aprovando).

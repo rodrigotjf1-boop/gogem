@@ -191,6 +191,87 @@ describe('Frota', () => {
     expect(chamou).toBe(false);
   });
 
+  it('define a senha do painel: só números, e o cartão passa a dizer desde quando', async () => {
+    let corpo: unknown = null;
+    const [aguardando, noAr] = DISPOSITIVOS;
+    const totem = (id: string, nome: string, appVersao: string) => ({
+      ...noAr!,
+      id,
+      nome,
+      ultimoStatus: { ...noAr!.ultimoStatus, appVersao },
+    });
+    server.use(
+      http.get(`${API}/dispositivos`, () =>
+        HttpResponse.json([
+          aguardando,
+          totem('d2', 'Totem novo', '0.6.15+46'),
+          totem('d3', 'Totem de antes', '0.6.14+45'),
+          totem('d4', 'Totem antigo', '0.3.0'),
+        ]),
+      ),
+      http.put(`${API}/dispositivos/senha-do-painel`, async ({ request }) => {
+        corpo = await request.json();
+        return HttpResponse.json({
+          definida: true,
+          em: '2026-12-25T20:15:00.000Z',
+        });
+      }),
+    );
+    montar('gerente');
+
+    expect(await screen.findByText('De fábrica')).toBeInTheDocument();
+    expect(screen.queryByText(/Ainda com a de fábrica/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Definir senha' }));
+    const dialog = await screen.findByRole('dialog');
+    const campo = within(dialog).getByLabelText('Senha nova (6 números)');
+    const salvar = within(dialog).getByRole('button', { name: 'Salvar' });
+
+    fireEvent.change(campo, { target: { value: '48a06' } });
+    expect(campo).toHaveValue('4806');
+    fireEvent.click(salvar);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'A senha tem 6 números.',
+    );
+    expect(corpo).toBeNull();
+
+    fireEvent.change(campo, { target: { value: '480617' } });
+    fireEvent.click(salvar);
+    expect(await screen.findByText(/^Definida em 25\/12\/2026/)).toHaveTextContent(
+      'O totem ligado recebe em até 1 minuto.',
+    );
+    expect(corpo).toEqual({ senha: '480617' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText('De fábrica')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Trocar senha' }),
+    ).toBeInTheDocument();
+    // Só os apps que ainda não conferem a senha da loja.
+    expect(screen.getByText(/Ainda com a de fábrica/)).toHaveTextContent(
+      'até atualizar o app para a 0.6.15: Totem de antes, Totem antigo.',
+    );
+  });
+
+  it('a senha que a API recusa fica no diálogo, com o motivo dela', async () => {
+    const motivo = 'Essa senha é fácil de adivinhar.';
+    server.use(
+      http.get(`${API}/dispositivos`, () => HttpResponse.json(DISPOSITIVOS)),
+      http.put(`${API}/dispositivos/senha-do-painel`, () =>
+        HttpResponse.json({ message: motivo }, { status: 400 }),
+      ),
+    );
+    montar('gerente');
+
+    await screen.findByText('De fábrica');
+    fireEvent.click(screen.getByRole('button', { name: 'Definir senha' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Senha nova (6 números)'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(motivo);
+    expect(screen.getByText('De fábrica')).toBeInTheDocument();
+  });
+
   it('execução (somente leitura) não vê ação de novo totem', async () => {
     server.use(
       http.get(`${API}/dispositivos`, () => HttpResponse.json(DISPOSITIVOS)),

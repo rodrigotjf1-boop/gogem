@@ -15,6 +15,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { usePodeEscrever } from '@/auth/auth-context';
+import { SenhaDoPainel } from '@/components/frota/senha-do-painel';
 import { TestarMaquininhaDialog } from '@/components/frota/testar-maquininha-dialog';
 import {
   codigoExpirado,
@@ -127,6 +128,10 @@ export default function FrotaPage() {
             </Button>
           )}
         </div>
+      )}
+
+      {podeEscrever && data && data.length > 0 && (
+        <SenhaDoPainel totens={data} />
       )}
 
       {data && data.length > 0 && (

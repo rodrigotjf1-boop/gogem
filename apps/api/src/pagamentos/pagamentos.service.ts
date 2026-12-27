@@ -101,7 +101,10 @@ export class PagamentosService {
   }
 
   /** F10: status PIX por orderId (recuperação no boot). null = não há. */
-  async statusPixPorOrder(orderId: string): Promise<PixChargeView | null> {
+  async statusPixPorOrder(
+    orderId: string,
+    totemId?: string,
+  ): Promise<PixChargeView | null> {
     const charge = await this.prisma.pixCharge.findFirst({
       where: { orderId },
     });
@@ -109,7 +112,8 @@ export class PagamentosService {
     const c = await this._reconciliar(charge);
     const vale =
       c.status !== 'approved' ||
-      (await this.conferencia.avisarNaRecuperacao(orderId));
+      c.psp === 'sandbox' || // o de teste não abre conferência
+      (await this.conferencia.avisarNaRecuperacao('pix', c, totemId));
     return { ...this._view(c), ...(vale ? {} : { status: 'cancelled' }) };
   }
 
