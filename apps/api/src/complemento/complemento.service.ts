@@ -23,6 +23,7 @@ export interface GrupoView {
   min: number;
   max: number | null;
   obrigatorio: boolean;
+  permiteRepetir: boolean;
   ordem: number;
   opcoes: ComplementoOpcao[];
 }
@@ -34,6 +35,7 @@ export interface EtapaReutilizavel {
   min: number;
   max: number | null;
   obrigatorio: boolean;
+  permiteRepetir: boolean;
   usos: number;
   opcoes: ComplementoOpcao[];
 }
@@ -84,6 +86,7 @@ export class ComplementoService {
         min,
         max,
         obrigatorio: dto.obrigatorio ?? false,
+        permiteRepetir: dto.permiteRepetir ?? false,
       } as Prisma.ComplementoGrupoUncheckedCreateInput,
     });
     const ordem = dto.ordem ?? (await this.proximaOrdem(produtoId));
@@ -155,6 +158,7 @@ export class ComplementoService {
       min: g.min,
       max: g.max,
       obrigatorio: g.obrigatorio,
+      permiteRepetir: g.permiteRepetir,
       usos: g._count.produtos,
       opcoes: g.opcoes,
     }));
@@ -171,6 +175,7 @@ export class ComplementoService {
         min,
         max,
         obrigatorio: dto.obrigatorio ?? false,
+        permiteRepetir: dto.permiteRepetir ?? false,
       } as Prisma.ComplementoGrupoUncheckedCreateInput,
     });
   }
@@ -191,6 +196,7 @@ export class ComplementoService {
         min: dto.min,
         max: dto.max,
         obrigatorio: dto.obrigatorio,
+        permiteRepetir: dto.permiteRepetir,
       },
     });
   }
@@ -313,6 +319,7 @@ export class ComplementoService {
       min: grupo.min,
       max: grupo.max,
       obrigatorio: grupo.obrigatorio,
+      permiteRepetir: grupo.permiteRepetir,
       ordem,
       opcoes: grupo.opcoes,
     };

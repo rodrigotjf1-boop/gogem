@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/util/moeda.dart';
 import '../../domain/order/cart.dart';
 import '../../domain/order/order_models.dart';
+import '../templates/comum/catalogo_dados.dart' show descricaoSelecoes;
 import 'gogen_tokens.dart';
 
 /// Carrinho no visual **GoGen** (claro/flame). Mesma lógica do `CarrinhoScreen`
@@ -87,7 +88,7 @@ class _Linha extends ConsumerWidget {
             if (item.todasOpcoes.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
-                child: Text(item.todasOpcoes.map((o) => o.nome).join(' · '),
+                child: Text(descricaoSelecoes(item).join(' · '),
                     style: const TextStyle(fontSize: 14, color: GogenColors.ink2)),
               ),
             const SizedBox(height: 6),

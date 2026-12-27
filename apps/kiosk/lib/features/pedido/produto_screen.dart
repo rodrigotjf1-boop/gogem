@@ -9,6 +9,7 @@ import '../../data/catalog/catalog_sync.dart';
 import '../catalogo/produto_imagem.dart';
 import '../gogen/gogen_produto.dart';
 import '../templates/comum/grupo_em_falta.dart';
+import '../templates/comum/repetir_opcao.dart';
 import '../templates/kiosk_template.dart';
 import '../templates/providers.dart';
 import '../../domain/order/cart.dart';
@@ -43,22 +44,11 @@ class _ProdutoScreenState extends ConsumerState<ProdutoScreen> {
     });
   }
 
-  void _toggle(GrupoComplemento g, OpcaoComplemento o) {
-    setState(() {
-      final atual = List<OpcaoComplemento>.from(_sel[g.id] ?? const []);
-      final jaTem = atual.any((x) => x.id == o.id);
-      if (jaTem) {
-        atual.removeWhere((x) => x.id == o.id);
-      } else if (g.max <= 1) {
-        atual
-          ..clear()
-          ..add(o); // comportamento rádio quando max = 1
-      } else if (atual.length < g.max) {
-        atual.add(o);
-      }
-      _sel[g.id] = atual;
-    });
-  }
+  void _toggle(GrupoComplemento g, OpcaoComplemento o) =>
+      setState(() => _sel[g.id] = aoTocar(g, _sel[g.id] ?? const [], o));
+
+  void _menosOpcao(GrupoComplemento g, OpcaoComplemento o) =>
+      setState(() => _sel[g.id] = umaAMenos(_sel[g.id] ?? const [], o));
 
   @override
   Widget build(BuildContext context) {
@@ -92,6 +82,7 @@ class _ProdutoScreenState extends ConsumerState<ProdutoScreen> {
         valido: valido,
         totalCentavos: unit * _qtd,
         onToggle: _toggle,
+        onMenosOpcao: _menosOpcao,
         onMenos: () => setState(() => _qtd = _qtd > 1 ? _qtd - 1 : 1),
         onMais: () => setState(() => _qtd++),
         onAdicionar: adicionar,
@@ -107,6 +98,7 @@ class _ProdutoScreenState extends ConsumerState<ProdutoScreen> {
         valido: valido,
         totalCentavos: unit * _qtd,
         onToggle: _toggle,
+        onMenosOpcao: _menosOpcao,
         onMenos: () => setState(() => _qtd = _qtd > 1 ? _qtd - 1 : 1),
         onMais: () => setState(() => _qtd++),
         onAdicionar: adicionar,
@@ -156,6 +148,7 @@ class _ProdutoScreenState extends ConsumerState<ProdutoScreen> {
                   grupo: g,
                   selecionadas: _sel[g.id] ?? const [],
                   onToggle: (o) => _toggle(g, o),
+                  onMenos: (o) => _menosOpcao(g, o),
                 ),
               ],
             ),
@@ -176,17 +169,23 @@ class _ProdutoScreenState extends ConsumerState<ProdutoScreen> {
 
 class _GrupoCard extends StatelessWidget {
   const _GrupoCard(
-      {required this.grupo, required this.selecionadas, required this.onToggle});
+      {required this.grupo,
+      required this.selecionadas,
+      required this.onToggle,
+      required this.onMenos});
   final GrupoComplemento grupo;
   final List<OpcaoComplemento> selecionadas;
   final void Function(OpcaoComplemento) onToggle;
+  final void Function(OpcaoComplemento) onMenos;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final min = minEfetivo(grupo);
     final ok = selecaoValida(grupo, selecionadas);
-    final regra = grupo.max <= 1
+    final regra = grupo.repete
+        ? regraComRepeticao(grupo)
+        : grupo.max <= 1
         ? (min > 0 ? 'escolha 1' : 'até 1')
         : (min > 0 ? 'escolha $min a ${grupo.max}' : 'até ${grupo.max}');
     return Container(
@@ -213,6 +212,19 @@ class _GrupoCard extends StatelessWidget {
             opcao: o,
             marcada: selecionadas.any((x) => x.id == o.id),
             onTap: () => onToggle(o),
+            contador: !grupo.repete
+                ? null
+                : ContadorDaOpcao(
+                    grupo: grupo,
+                    opcao: o,
+                    selecionadas: selecionadas,
+                    onMais: onToggle,
+                    onMenos: onMenos,
+                    destaque: GogemColors.mint,
+                    noDestaque: GogemColors.panel,
+                    tinta: GogemColors.ink,
+                    borda: GogemColors.line,
+                  ),
           ),
       ]),
     );
@@ -220,10 +232,14 @@ class _GrupoCard extends StatelessWidget {
 }
 
 class _OpcaoTile extends StatelessWidget {
-  const _OpcaoTile({required this.opcao, required this.marcada, required this.onTap});
+  const _OpcaoTile(
+      {required this.opcao, required this.marcada, required this.onTap, this.contador});
   final OpcaoComplemento opcao;
   final bool marcada;
   final VoidCallback onTap;
+
+  /// O "− 1 +" da etapa que deixa repetir.
+  final Widget? contador;
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -253,6 +269,7 @@ class _OpcaoTile extends StatelessWidget {
           if (opcao.precoCentavosDelta != 0)
             Text('+ ${formatCentavos(opcao.precoCentavosDelta)}',
                 style: t.bodyLarge?.copyWith(color: GogemColors.cheese)),
+          if (contador != null) ...[const SizedBox(width: 12), contador!],
         ]),
       ),
     );

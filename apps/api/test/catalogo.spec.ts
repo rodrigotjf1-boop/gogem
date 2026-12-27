@@ -398,6 +398,7 @@ function produtoCom(
   refs: unknown[],
   grupo: {
     max: number | null;
+    permiteRepetir?: boolean;
     opcoes: Array<{ id: string; preco: number; refs: unknown[] }>;
   },
 ) {
@@ -420,6 +421,7 @@ function produtoCom(
           min: 0,
           max: grupo.max,
           obrigatorio: false,
+          permiteRepetir: grupo.permiteRepetir ?? false,
           opcoes: grupo.opcoes.map((o, i) => ({
             id: o.id,
             nome: `Opção ${o.id}`,
@@ -533,6 +535,37 @@ describe('CatalogoPublicacaoService — grupo sem limite', () => {
     const snap = prisma.menuVersion.create.mock.calls[0][0].data.snapshot;
     expect(snap.produtos[0].grupos[0].max).toBe(3);
     expect(snap.produtos[1].grupos[0].max).toBe(1); // nunca 0
+    expect(snap.produtos[0].grupos[0].permiteRepetir).toBe(false);
+  });
+
+  it('a etapa que deixa repetir vai marcada ao totem e, sem máximo, não para no número de opções', async () => {
+    const { service, prisma } = makeService();
+    prisma.categoria.findMany.mockResolvedValue([
+      { id: 'c-1', nome: 'Lanches', ordem: 0 },
+    ]);
+    const opcoes = [{ id: 'a', preco: 0, refs: [] }];
+    prisma.produto.findMany.mockResolvedValue([
+      produtoCom('p-1', COD('P1'), { max: 4, permiteRepetir: true, opcoes }),
+      produtoCom('p-2', COD('P2'), { max: null, permiteRepetir: true, opcoes }),
+    ]);
+    prisma.menuVersion.aggregate.mockResolvedValue({ _max: { versao: 1 } });
+    prisma.menuVersion.create.mockResolvedValue({
+      versao: 2,
+      publishedAt: new Date(),
+    });
+
+    await service.publicar('u-1');
+
+    const snap = prisma.menuVersion.create.mock.calls[0][0].data.snapshot;
+    expect(
+      snap.produtos.map((p: any) => [
+        p.grupos[0].max,
+        p.grupos[0].permiteRepetir,
+      ]),
+    ).toEqual([
+      [4, true],
+      [99, true],
+    ]);
   });
 });
 

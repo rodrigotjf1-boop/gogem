@@ -24,6 +24,9 @@ function makeImport() {
       update: vi.fn().mockResolvedValue({}),
       delete: vi.fn().mockResolvedValue({}),
     },
+    // "Pode repetir" das etapas já importadas (27/12/2026).
+    produtoComplemento: { findMany: vi.fn().mockResolvedValue([]) },
+    complementoGrupo: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     // Foto e venda das opções já importadas (09/12/2026).
     complementoOpcao: {
       findMany: vi.fn().mockResolvedValue([]),
@@ -505,6 +508,110 @@ describe('RegemImportService.sincronizarLinkados — foto e venda das opções',
 
     expect(r.alterados).toBe(0);
     expect(prisma.complementoOpcao.update).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * "Pode repetir" da etapa a cada ciclo (27/12/2026): o combo de 4 escolhas com 3 opções aparecia esgotado
+ * porque o GoGeM não sabia que a etapa deixa repetir. A etapa casa pelo produto (id ou código) + o nome.
+ */
+describe('RegemImportService.sincronizarLinkados — a etapa que deixa repetir', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const catalogoComEtapas = (...regras: Array<string | undefined>) => ({
+    geradoEm: '2026-12-27',
+    categorias: [],
+    produtos: regras.map((regra, i) => ({
+      id: `rp-${i}`,
+      codigo: `90${i}`,
+      nome: `Combo ${i}`,
+      precoVenda: 80,
+      ativo: true,
+      disponivelCardapio: true,
+      grupos: [
+        {
+          id: `rg-${i}`,
+          nome: 'Escolha os sanduíches',
+          min: 4,
+          max: 4,
+          obrigatorio: true,
+          ordem: 0,
+          opcoes: [],
+          ...(regra ? { regra } : {}),
+        },
+      ],
+    })),
+  });
+  const link = (
+    grupoId: string,
+    ref: Record<string, unknown> | null,
+    permiteRepetir = false,
+    nome = ' escolha os Sanduíches ',
+  ) => ({
+    produto: { externalRefs: ref ? [{ sistema: 'regem', ...ref }] : [] },
+    grupo: { id: grupoId, nome, permiteRepetir },
+  });
+  const sincronizar = async (catalogo: unknown, links: unknown[]) => {
+    const { service, prisma, client } = makeImport();
+    client.fetchCatalogo.mockResolvedValue(catalogo);
+    prisma.produto.findMany.mockResolvedValue([]);
+    prisma.produtoComplemento.findMany.mockResolvedValue(links);
+    const r = await service.sincronizarLinkados();
+    return { r, prisma };
+  };
+
+  it('liga e desliga o que o Regem diz, numa gravação por valor, e conta para republicar', async () => {
+    const { r, prisma } = await sincronizar(
+      catalogoComEtapas(
+        'varias_com_repeticao',
+        'varias_com_repeticao',
+        'varias_sem_repeticao',
+        'uma',
+      ),
+      [
+        link('g-0', { codigo_pdv: '900', regem_id: 'rp-0' }),
+        link('g-1', { codigo_pdv: '901' }), // vínculo antigo, só com o código
+        link('g-2', { codigo_pdv: '902', regem_id: 'rp-2' }, true), // o Regem tirou a repetição
+        link('g-3', { codigo_pdv: '903', regem_id: 'rp-3' }), // já está como lá
+        link('g-manual', null), // produto sem vínculo → não mexe
+        link(
+          'g-outra',
+          { codigo_pdv: '900', regem_id: 'rp-0' },
+          false,
+          'Bebida',
+        ), // etapa só do painel
+      ],
+    );
+    expect(r.alterados).toBe(3);
+    expect(
+      prisma.complementoGrupo.updateMany.mock.calls.map((c: any) => c[0]),
+    ).toEqual([
+      { where: { id: { in: ['g-0', 'g-1'] } }, data: { permiteRepetir: true } },
+      { where: { id: { in: ['g-2'] } }, data: { permiteRepetir: false } },
+    ]);
+    expect(prisma.produtoComplemento.findMany.mock.calls[0][0].where).toEqual({
+      produto: { cardapioId: 'card-1' },
+    });
+  });
+
+  it('a mesma etapa em dois produtos em que o Regem diz coisas diferentes não muda', async () => {
+    const { r, prisma } = await sincronizar(
+      catalogoComEtapas('varias_com_repeticao', 'varias_sem_repeticao'),
+      [
+        link('g-0', { codigo_pdv: '900', regem_id: 'rp-0' }),
+        link('g-0', { codigo_pdv: '901', regem_id: 'rp-1' }),
+      ],
+    );
+    expect(r.alterados).toBe(0);
+    expect(prisma.complementoGrupo.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('Regem antigo, que não manda a regra: nem consulta as etapas', async () => {
+    const { r, prisma } = await sincronizar(catalogoComEtapas(undefined), [
+      link('g-0', { codigo_pdv: '900', regem_id: 'rp-0' }, true),
+    ]);
+    expect(r.alterados).toBe(0);
+    expect(prisma.produtoComplemento.findMany).not.toHaveBeenCalled();
   });
 });
 

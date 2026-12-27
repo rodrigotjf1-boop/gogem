@@ -4,6 +4,7 @@ import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
 import '../comum/grupo_em_falta.dart';
+import '../comum/repetir_opcao.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../comum/selo.dart';
@@ -117,6 +118,7 @@ class _Cartao extends StatelessWidget {
                         grupo: g,
                         selecionadas: p.selecoes[g.id] ?? const [],
                         onToggle: (o) => p.onToggle(g, o),
+                        onMenos: (o) => p.onMenosOpcao?.call(g, o),
                       ),
                     ),
                   ],
@@ -286,13 +288,16 @@ class _HeroiState extends State<_Heroi> with TickerProviderStateMixin {
 
 /// Um grupo de complementos: rótulo, a regra ("Obrigatório"/"Até N") e as opções.
 class _Grupo extends StatelessWidget {
-  const _Grupo({required this.grupo, required this.selecionadas, required this.onToggle});
+  const _Grupo(
+      {required this.grupo, required this.selecionadas, required this.onToggle, required this.onMenos});
   final GrupoComplemento grupo;
   final List<OpcaoComplemento> selecionadas;
   final void Function(OpcaoComplemento) onToggle;
+  final void Function(OpcaoComplemento) onMenos;
 
   /// Grupo de "tirar ingrediente": todas grátis e começando por "sem " → chips em pílula.
   bool get _remocao =>
+      !grupo.repete &&
       grupo.opcoes.isNotEmpty &&
       grupo.opcoes.every((o) => o.precoCentavosDelta == 0 && o.nome.trim().toLowerCase().startsWith('sem '));
 
@@ -301,7 +306,9 @@ class _Grupo extends StatelessWidget {
     final min = minEfetivo(grupo);
     final ok = selecaoValida(grupo, selecionadas);
     final unica = grupo.max <= 1;
-    final regra = min > 0 ? 'Obrigatório' : 'Até ${grupo.max}';
+    final regra = grupo.repete
+        ? regraComRepeticao(grupo)
+        : min > 0 ? 'Obrigatório' : 'Até ${grupo.max}';
     final (fundoRegra, tintaRegra) =
         min > 0 ? (ok ? (_t.ok, _t.surface) : (_t.accent, _t.onAccent)) : (_t.surface2, _t.muted);
     final comFoto = grupo.opcoes.any((o) => (o.imagemUrl ?? '').isNotEmpty);
@@ -316,20 +323,32 @@ class _Grupo extends StatelessWidget {
       opcoes = LayoutBuilder(builder: (context, c) {
         final vao = context.dz(14);
         final largura = (c.maxWidth - vao * (colunas - 1)) / colunas;
-        return Wrap(spacing: vao, runSpacing: vao, children: [
+        final cartoes = [
           for (final o in grupo.opcoes)
             SizedBox(
               width: largura,
-              child: comFoto
-                  ? _CardFoto(opcao: o, marcada: selecionadas.any((x) => x.id == o.id), onTap: () => onToggle(o))
-                  : _CardTexto(
-                      opcao: o,
-                      marcada: selecionadas.any((x) => x.id == o.id),
-                      unica: unica,
-                      onTap: () => onToggle(o),
-                    ),
+              child: ComRepeticao(
+                grupo: grupo,
+                opcao: o,
+                selecionadas: selecionadas,
+                onMais: onToggle,
+                onMenos: onMenos,
+                tokens: _t,
+                estica: true,
+                child: comFoto
+                    ? _CardFoto(opcao: o, marcada: selecionadas.any((x) => x.id == o.id), onTap: () => onToggle(o))
+                    : _CardTexto(
+                        opcao: o,
+                        marcada: selecionadas.any((x) => x.id == o.id),
+                        unica: unica,
+                        onTap: () => onToggle(o),
+                      ),
+              ),
             ),
-        ]);
+        ];
+        return grupo.repete
+            ? LinhasDeOpcoes(cartoes: cartoes, porLinha: colunas, espaco: vao)
+            : Wrap(spacing: vao, runSpacing: vao, children: cartoes);
       });
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -456,7 +475,7 @@ class _CardTexto extends StatelessWidget {
             ),
             SizedBox(width: context.dz(16)),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(opcao.nome,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,

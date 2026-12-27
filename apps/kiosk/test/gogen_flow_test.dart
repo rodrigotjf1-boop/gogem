@@ -127,6 +127,57 @@ void main() {
     expect(oTocada?.id, 'o1');
   });
 
+  testWidgets('produto GoGen: a etapa que deixa repetir mostra o "− 1 +" (ERR-094)', (t) async {
+    final base = _mister();
+    final g = GrupoComplemento(
+        id: 'g1',
+        nome: 'Sanduíches',
+        min: 2,
+        max: 2,
+        obrigatorio: true,
+        permiteRepetir: true,
+        opcoes: base.grupos.single.opcoes);
+    final bacon = g.opcoes.first;
+    final p = Produto(
+        id: base.id,
+        categoriaId: base.categoriaId,
+        nome: base.nome,
+        descricao: base.descricao,
+        precoCentavos: base.precoCentavos,
+        disponivel: true,
+        imagemUrl: null,
+        externalRefs: const [],
+        grupos: [g]);
+    final feitos = <String>[];
+    Widget tela(List<OpcaoComplemento> sel) => MaterialApp(
+          home: GogenProdutoView(
+            produto: p,
+            selecoes: {'g1': sel},
+            qtd: 1,
+            valido: true,
+            totalCentavos: p.precoCentavos,
+            onToggle: (_, __) => feitos.add('mais'),
+            onMenosOpcao: (_, __) => feitos.add('menos'),
+            onMenos: () {},
+            onMais: () {},
+            onAdicionar: () {},
+            onVoltar: () {},
+          ),
+        );
+    final mais = find.byKey(ValueKey('rep-${bacon.id}-mais'));
+    final menos = find.byKey(ValueKey('rep-${bacon.id}-menos'));
+    await t.pumpWidget(tela([bacon]));
+    expect(find.text('Escolha 2 · pode repetir'), findsOneWidget);
+    await t.tap(mais);
+    await t.tap(menos);
+    expect(feitos, ['mais', 'menos']);
+    await t.pumpWidget(tela([bacon, bacon]));
+    await t.pump();
+    await t.tap(mais); // completa: o "+" não faz nada
+    expect(feitos, ['mais', 'menos']);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('pagamento GoGen idle: só PIX e Cartão', (t) async {
     await t.pumpWidget(MaterialApp(home: _pagamento()));
     await t.pump();

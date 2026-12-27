@@ -17,8 +17,10 @@ class Quantidade extends StatelessWidget {
   });
 
   final int n;
-  final VoidCallback onMenos;
-  final VoidCallback onMais;
+
+  /// Nulo = o botão fica apagado (nada a tirar, ou não cabe mais).
+  final VoidCallback? onMenos;
+  final VoidCallback? onMais;
   final TemplateTokens tokens;
 
   /// Diâmetro do botão em px de desenho (mínimo 72).
@@ -42,12 +44,17 @@ class Quantidade extends StatelessWidget {
         borda: tokens.line2,
         onTap: onMenos,
       ),
-      SizedBox(
-        width: d * .9,
-        child: Text('$n',
-            key: ValueKey('$chave-valor'),
-            textAlign: TextAlign.center,
-            style: tokens.texto(d * .42, peso: FontWeight.w800)),
+      // Num cartão estreito encolhe o espaço do número, nunca os botões.
+      Flexible(
+        child: SizedBox(
+          width: d * .9,
+          child: Text('$n',
+              key: ValueKey('$chave-valor'),
+              maxLines: 1,
+              softWrap: false,
+              textAlign: TextAlign.center,
+              style: tokens.texto(d * .42, peso: FontWeight.w800)),
+        ),
       ),
       _Botao(
         key: ValueKey('$chave-mais'),
@@ -76,11 +83,11 @@ class _Botao extends StatelessWidget {
   final Color fundo;
   final Color tinta;
   final Color? borda;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
+    final botao = Material(
       color: fundo,
       shape: CircleBorder(side: borda == null ? BorderSide.none : BorderSide(color: borda!, width: 2)),
       child: InkWell(
@@ -89,5 +96,6 @@ class _Botao extends StatelessWidget {
         child: SizedBox(width: d, height: d, child: Icon(icone, color: tinta, size: d * .5)),
       ),
     );
+    return onTap == null ? Opacity(opacity: .35, child: botao) : botao;
   }
 }

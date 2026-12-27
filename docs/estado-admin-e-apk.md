@@ -50,7 +50,9 @@ RBAC no front (escrita só para gerente+; a autorização real é no servidor).
   **Pausar/Despausar**, **Complementos**, **Editar**, **Excluir**.
 - **Complementos/Etapas** (por produto, via modal): etapas com nome + min/max +
   obrigatória; **opções** com nome, acréscimo (R$), **código PDV** e **foto**;
-  regra **"opção sem código = informativa"** (não lança no PDV).
+  regra **"opção sem código = informativa"** (não lança no PDV). A etapa pode
+  deixar **repetir a mesma opção**; a que veio do Regem segue a regra de lá
+  ("Mais de uma (com repetição)"), posta em dia a cada sincronização.
   - **Etapas são REUTILIZÁVEIS** (backend pronto — #43): a mesma etapa pode ser
     ligada a vários produtos; editar reflete em todos. *A tela "Etapas" (biblioteca
     de etapas) + "reutilizar" no produto é o próximo PR do admin.*
@@ -143,6 +145,7 @@ Base: `https://api.gogem.com.br/api/v1`. Auth do totem: header **`X-Device-Token
       "categoriaId", "externalRefs",
       "grupos": [{                 // ETAPAS (resolvidas do vínculo; ordem por produto)
         "id", "nome", "min", "max", "obrigatorio", "ordem",
+        "permiteRepetir",          // a mesma opção pode ser escolhida mais de uma vez (0.6.15+)
         "opcoes": [{
           "id", "nome", "precoCentavosDelta", "disponivel",
           "imagemUrl",             // NOVO (#43): foto da opção (ou null)
@@ -161,6 +164,8 @@ Base: `https://api.gogem.com.br/api/v1`. Auth do totem: header **`X-Device-Token
 ```jsonc
 {
   "idempotencyKey": "uuid-do-totem",
+  // Opção com código = uma linha depois do produto, com a quantidade dele. A escolhida 2 vezes
+  // vira DUAS linhas (nunca uma com o dobro: o Regem a leria como produto à parte).
   "itens": [{ "codigoPdv": "101", "quantidade": 1, "observacao?": "" }],
   "pagamentos": [{ "forma": "cartao", "valor": 2990, "nsu?": "", "autorizacao?": "" }], // centavos
   "cpf?": "", "taxaServicoPct?": 10, "senhaLocal?": 42

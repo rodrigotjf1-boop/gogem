@@ -83,8 +83,10 @@ describe('ComplementoService — grupos', () => {
       nome: 'Escolha a bebida',
       min: 1,
       obrigatorio: true,
+      permiteRepetir: true,
     });
     const data = prisma.complementoGrupo.create.mock.calls[0][0].data;
+    expect(data.permiteRepetir).toBe(true);
     // A etapa é reutilizável: NÃO carrega produtoId.
     expect('produtoId' in data).toBe(false);
     expect(data.min).toBe(1);

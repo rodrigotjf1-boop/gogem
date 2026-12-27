@@ -91,7 +91,7 @@ class AcoesPedido {
   void setConsumo(String consumo) => ref.read(checkoutProvider.notifier).setConsumo(consumo);
 }
 
-/// Complementos escolhidos numa linha da sacola, em texto curto ("+ Bacon, Sem cebola").
+/// Complementos escolhidos numa linha da sacola, em texto curto ("2x Bacon", "Sem cebola").
 List<String> descricaoSelecoes(ItemCarrinho item) => [
-      for (final o in item.todasOpcoes) o.nome,
+      for (final (o, vezes) in escolhasJuntas(item.todasOpcoes)) nomeComVezes(o, vezes),
     ];

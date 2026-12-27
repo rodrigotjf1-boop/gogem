@@ -80,7 +80,12 @@ class GrupoComplemento {
     required this.max,
     required this.obrigatorio,
     required this.opcoes,
+    this.permiteRepetir = false,
   });
+
+  /// Teto de escolhas da etapa que deixa repetir e não tem máximo (o mesmo da venda no Regem).
+  static const semLimite = 99;
+
   final String id;
   final String nome;
   final int min;
@@ -88,22 +93,29 @@ class GrupoComplemento {
   final bool obrigatorio;
   final List<OpcaoComplemento> opcoes;
 
+  /// A etapa deixa escolher a MESMA opção mais de uma vez ("2 do mesmo sanduíche").
+  final bool permiteRepetir;
+
   factory GrupoComplemento.fromJson(Map j) {
     final opcoes = [
       for (final o in (j['opcoes'] as List? ?? const []).whereType<Map>())
         OpcaoComplemento.fromJson(o)
     ];
+    final repetir = _bool(j['permiteRepetir'], false);
     return GrupoComplemento(
       id: _id(j['id']),
       nome: '${j['nome'] ?? ''}',
       min: _int(j['min']),
       // `max` nulo = SEM LIMITE (é assim que o painel grava). Lido como 1, o grupo
       // "escolha quantos quiser" virava escolha única no totem (ERR-025).
-      max: j['max'] == null
-          ? (opcoes.isEmpty ? 1 : opcoes.length)
-          : _int(j['max'], 1),
+      max: j['max'] != null
+          ? _int(j['max'], 1)
+          : repetir
+              ? semLimite
+              : (opcoes.isEmpty ? 1 : opcoes.length),
       obrigatorio: _bool(j['obrigatorio'], false),
       opcoes: opcoes,
+      permiteRepetir: repetir,
     );
   }
 
@@ -113,10 +125,19 @@ class GrupoComplemento {
       min: min,
       max: max,
       obrigatorio: obrigatorio,
-      opcoes: novas);
+      opcoes: novas,
+      permiteRepetir: permiteRepetir);
 
   /// Mínimo efetivo: `obrigatorio` com `min = 0` conta como 1.
   int get minimo => obrigatorio && min == 0 ? 1 : min;
+
+  /// Mostra o "− 1 +": a etapa deixa repetir e cabe mais de uma escolha.
+  bool get repete => permiteRepetir && max > 1;
+
+  /// O cliente consegue completar a etapa com [aVenda] opções? Sem repetição, precisa de tantas
+  /// quantas ela pede; com repetição, de uma. A mesma conta do Regem (`etapaSemComoFechar`).
+  bool daParaCompletar(int aVenda) =>
+      minimo <= 0 || (repete ? aVenda >= 1 : aVenda >= minimo);
 }
 
 class Produto {
@@ -268,8 +289,8 @@ class MenuSnapshot {
   /// - com [d] (nuvem): a disponibilidade AO VIVO manda — pausar e despausar no painel chega
   ///   sem publicar; categoria pausada sai com os produtos dela;
   /// - sem [d]: vale o `disponivel` do próprio retrato;
-  /// - opção indisponível sai da lista (ERR-024); e produto cuja etapa obrigatória ficou sem
-  ///   opções suficientes sai da venda — o cliente não conseguiria concluí-lo.
+  /// - opção indisponível sai da lista (ERR-024); e produto com uma etapa que não dá para
+  ///   completar (`daParaCompletar`) sai da venda — o cliente não conseguiria concluí-lo.
   MenuSnapshot aplicarDisponibilidade(Disponibilidade? d) {
     final pausadas = d?.categoriasPausadas ?? const <String>{};
     final produtosVisiveis = <Produto>[];
@@ -284,7 +305,7 @@ class MenuSnapshot {
             if (d == null ? o.disponivel : !d.opcoesIndisponiveis.contains(o.id))
               o.comDisponivel(true)
         ];
-        if (opcoes.length < g.minimo) disponivel = false;
+        if (!g.daParaCompletar(opcoes.length)) disponivel = false;
         grupos.add(g.comOpcoes(opcoes));
       }
       produtosVisiveis.add(p.copyWith(disponivel: disponivel, grupos: grupos));

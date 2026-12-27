@@ -35,6 +35,25 @@ Map<String, dynamic> comGrupoObrigatorio() {
   return f;
 }
 
+/// A etapa pede 2 e só tem uma opção: fecha repetindo (ERR-094).
+Map<String, dynamic> comRepeticao() {
+  final f = comGrupoObrigatorio();
+  final p = ((f['snapshot'] as Map)['produtos'] as List).first as Map<String, dynamic>;
+  p['grupos'] = [
+    {
+      'id': 'gRep',
+      'nome': 'Escolha os sanduíches',
+      'min': 2,
+      'max': 2,
+      'permiteRepetir': true,
+      'opcoes': [
+        {'id': 'sa', 'nome': 'Da casa', 'precoCentavosDelta': 200, 'externalRefs': []},
+      ]
+    },
+  ];
+  return f;
+}
+
 void main() {
   testWidgets('bloqueia ADICIONAR até o grupo obrigatório e soma delta ao vivo',
       (tester) async {
@@ -64,5 +83,36 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('op-bem')));
     await tester.pump();
     expect(btn().onPressed, isNotNull);
+  });
+
+  testWidgets('a etapa que deixa repetir soma e tira a mesma opção', (tester) async {
+    final snap = MenuSnapshot.fromPublicadoJson(comRepeticao()).aplicarDisponibilidade(null);
+    expect(snap.porId('p1')!.disponivel, isTrue);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [menuProvider.overrideWith((ref) async => snap)],
+      child: MaterialApp(
+          theme: gogemTheme(), home: const ProdutoScreen(produtoId: 'p1')),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    String vezes() => tester.widget<Text>(find.byKey(const ValueKey('rep-sa-valor'))).data!;
+    Future<void> tocar(String chave) async {
+      await tester.tap(find.byKey(ValueKey(chave)));
+      await tester.pump();
+    }
+
+    expect(vezes(), '0');
+    await tocar('rep-sa-menos'); // em zero: nada, e o toque não cai na linha (que somaria uma)
+    expect(vezes(), '0');
+    await tocar('op-sa');
+    await tocar('rep-sa-mais');
+    expect(vezes(), '2');
+    expect(find.text('ADICIONAR · R\$ 33,90'), findsOneWidget);
+    await tocar('rep-sa-mais'); // cheia
+    expect(vezes(), '2');
+    await tocar('rep-sa-menos');
+    expect(vezes(), '1');
+    expect(tester.widget<FilledButton>(find.byKey(const ValueKey('adicionar'))).onPressed, isNull);
+    expect(tester.takeException(), isNull);
   });
 }

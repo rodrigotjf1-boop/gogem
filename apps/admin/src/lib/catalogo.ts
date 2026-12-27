@@ -246,6 +246,8 @@ export interface Grupo {
   min: number;
   max: number | null;
   obrigatorio: boolean;
+  /** A mesma opção mais de uma vez. */
+  permiteRepetir: boolean;
   ordem: number;
   opcoes: Opcao[];
 }
@@ -256,6 +258,7 @@ export interface GrupoInput {
   /** `null` = sem limite (apaga o máximo que havia). */
   max?: number | null;
   obrigatorio?: boolean;
+  permiteRepetir?: boolean;
   ordem?: number;
 }
 

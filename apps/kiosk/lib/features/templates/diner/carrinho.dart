@@ -214,7 +214,8 @@ class _LinhaSacolaState extends State<_LinhaSacola> {
   Widget build(BuildContext context) {
     final item = widget.item;
     final linhas = [
-      for (final o in item.todasOpcoes) o.precoCentavosDelta > 0 ? '+ ${o.nome}' : o.nome,
+      for (final (o, vezes) in escolhasJuntas(item.todasOpcoes))
+        '${o.precoCentavosDelta > 0 ? '+ ' : ''}${nomeComVezes(o, vezes)}',
     ];
     final corpo = Container(
       padding: EdgeInsets.symmetric(vertical: context.dz(26)),

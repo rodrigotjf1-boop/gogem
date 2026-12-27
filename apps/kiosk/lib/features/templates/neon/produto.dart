@@ -3,6 +3,7 @@ import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
 import '../comum/grupo_em_falta.dart';
+import '../comum/repetir_opcao.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../escala.dart';
@@ -97,6 +98,7 @@ class _NeonProdutoViewState extends State<NeonProdutoView> with TickerProviderSt
                                   grupo: g,
                                   selecionadas: p.selecoes[g.id] ?? const [],
                                   onToggle: (o) => p.onToggle(g, o),
+                                  onMenos: (o) => p.onMenosOpcao?.call(g, o),
                                 ),
                               ),
                             ],
@@ -248,13 +250,16 @@ class _NomeVazado extends StatelessWidget {
 }
 
 class _Grupo extends StatelessWidget {
-  const _Grupo({required this.grupo, required this.selecionadas, required this.onToggle});
+  const _Grupo(
+      {required this.grupo, required this.selecionadas, required this.onToggle, required this.onMenos});
   final GrupoComplemento grupo;
   final List<OpcaoComplemento> selecionadas;
   final void Function(OpcaoComplemento) onToggle;
+  final void Function(OpcaoComplemento) onMenos;
 
   /// "Obrigatório" ou "Até N" (docs/templates/00 §4.3).
   static String regra(GrupoComplemento g) {
+    if (g.repete) return regraComRepeticao(g);
     final min = minEfetivo(g);
     if (min == 0) return 'Até ${g.max}';
     if (g.max <= 1) return 'Obrigatório';
@@ -269,11 +274,20 @@ class _Grupo extends StatelessWidget {
     final opcoes = grupo.opcoes;
     final linhas = <Widget>[];
     for (var i = 0; i < opcoes.length; i += 2) {
-      Widget op(OpcaoComplemento o) => _Opcao(
+      Widget op(OpcaoComplemento o) => ComRepeticao(
+            grupo: grupo,
             opcao: o,
-            marcada: selecionadas.any((x) => x.id == o.id),
-            radio: grupo.max <= 1,
-            onTap: () => onToggle(o),
+            selecionadas: selecionadas,
+            onMais: onToggle,
+            onMenos: onMenos,
+            tokens: _t,
+            estica: true,
+            child: _Opcao(
+              opcao: o,
+              marcada: selecionadas.any((x) => x.id == o.id),
+              radio: grupo.max <= 1,
+              onTap: () => onToggle(o),
+            ),
           );
       linhas.add(IntrinsicHeight(
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

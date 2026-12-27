@@ -123,6 +123,7 @@ function GrupoCard({
           <span className="font-display font-semibold">{grupo.nome}</span>
           <Badge variant="outline">{regra}</Badge>
           {grupo.obrigatorio && <Badge variant="success">obrigatória</Badge>}
+          {grupo.permiteRepetir && <Badge variant="outline">pode repetir</Badge>}
         </div>
         {podeEscrever && (
           <div className="flex gap-1">
@@ -289,6 +290,7 @@ function GrupoForm({
   const [min, setMin] = React.useState(String(grupo?.min ?? 0));
   const [max, setMax] = React.useState(grupo?.max != null ? String(grupo.max) : '');
   const [obrigatorio, setObrigatorio] = React.useState(grupo?.obrigatorio ?? false);
+  const [permiteRepetir, setPermiteRepetir] = React.useState(grupo?.permiteRepetir ?? false);
   const [erro, setErro] = React.useState<string | null>(null);
   const enviando = criar.isPending || atualizar.isPending;
 
@@ -305,6 +307,7 @@ function GrupoForm({
       // Vazio = sem limite: `null` apaga o máximo que havia (ERR-013).
       max: max.trim() === '' ? null : Number(max),
       obrigatorio,
+      permiteRepetir,
     };
     if (input.max != null && input.max < (input.min ?? 0)) {
       setErro('O máximo não pode ser menor que o mínimo.');
@@ -365,6 +368,22 @@ function GrupoForm({
           Obrigatória
         </label>
       </div>
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={permiteRepetir}
+          onChange={(e) => setPermiteRepetir(e.target.checked)}
+          disabled={enviando}
+          className="mt-0.5 size-4 rounded border-input accent-[hsl(var(--primary))]"
+        />
+        <span>
+          Pode repetir a mesma opção
+          <span className="block text-xs text-muted-foreground">
+            O cliente escolhe, por exemplo, 2 do mesmo sanduíche. Nas etapas que vêm do Regem, vale a
+            regra de lá.
+          </span>
+        </span>
+      </label>
       {erro && <p className="text-xs text-destructive">{erro}</p>}
       <div className="flex gap-2">
         <Button type="submit" variant="primary" size="sm" disabled={enviando}>

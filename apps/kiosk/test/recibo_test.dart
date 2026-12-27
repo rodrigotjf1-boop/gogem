@@ -35,6 +35,20 @@ void main() {
     expect(bytes.sublist(bytes.length - 4), [0x1D, 0x56, 0x42, 0x10]);
   });
 
+  test('a opção repetida sai uma vez no papel, com quantas e o preço de todas', () {
+    final menu = MenuSnapshot.fromPublicadoJson(publicadoFixture);
+    final bacon = menu.produtos.first.grupos.single.opcoes.single;
+    final p = PedidoLocal(itens: [
+      ItemCarrinho(produto: menu.produtos.first, selecoes: {
+        'g1': [bacon, bacon]
+      })
+    ], forma: FormaPagamento.credito);
+    final linhas = [for (final l in lerPapel(montarCupom(p, '045'))) l.texto.trim()];
+    expect(linhas.where((l) => l.contains('Bacon')), hasLength(1));
+    expect(linhas.singleWhere((l) => l.contains('Bacon')), matches(r'^\+ 2x Bacon \(R\$ ?8,00\)$'));
+    _cabeNoPapel(lerPapel(montarCupom(p, '045')));
+  });
+
   test('dinheiro: cupom destaca PAGUE NO CAIXA PARA SER PRODUZIDO', () {
     final menu = MenuSnapshot.fromPublicadoJson(publicadoFixture);
     final dinheiro = PedidoLocal(

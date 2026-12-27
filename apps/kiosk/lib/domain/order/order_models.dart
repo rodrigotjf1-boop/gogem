@@ -4,9 +4,64 @@ import '../../data/catalog/catalog_models.dart';
 /// Mínimo efetivo do grupo: `obrigatorio` com `min = 0` conta como 1.
 int minEfetivo(GrupoComplemento g) => g.minimo;
 
-/// Seleção válida? (respeita min/max/obrigatorio do snapshot)
+/// Seleção válida? (respeita min/max/obrigatorio do snapshot; a mesma opção duas vezes, só na
+/// etapa que deixa repetir)
 bool selecaoValida(GrupoComplemento g, List<OpcaoComplemento> sel) =>
-    sel.length >= minEfetivo(g) && sel.length <= max(g.max, minEfetivo(g));
+    sel.length >= minEfetivo(g) &&
+    sel.length <= max(g.max, minEfetivo(g)) &&
+    (g.repete || {for (final o in sel) o.id}.length == sel.length);
+
+/// Quantas vezes a opção foi escolhida nesta etapa.
+int vezesDaOpcao(List<OpcaoComplemento> sel, OpcaoComplemento o) =>
+    sel.where((x) => x.id == o.id).length;
+
+/// Ainda cabe mais uma escolha na etapa?
+bool cabeMaisUma(GrupoComplemento g, List<OpcaoComplemento> sel) =>
+    sel.length < max(g.max, minEfetivo(g));
+
+/// As escolhas depois do toque na opção. Na etapa que deixa repetir, o toque soma um (tirar é no
+/// "−"); nas outras, marca ou desmarca — e a de escolha única troca.
+List<OpcaoComplemento> aoTocar(
+    GrupoComplemento g, List<OpcaoComplemento> sel, OpcaoComplemento o) {
+  if (g.repete) return cabeMaisUma(g, sel) ? [...sel, o] : sel;
+  if (sel.any((x) => x.id == o.id)) {
+    return [for (final x in sel) if (x.id != o.id) x];
+  }
+  if (g.max <= 1) return [o];
+  return sel.length < g.max ? [...sel, o] : sel;
+}
+
+/// As escolhas com uma a menos desta opção (o "−").
+List<OpcaoComplemento> umaAMenos(
+    List<OpcaoComplemento> sel, OpcaoComplemento o) {
+  final i = sel.lastIndexWhere((x) => x.id == o.id);
+  return i < 0 ? sel : [...sel.sublist(0, i), ...sel.sublist(i + 1)];
+}
+
+/// As escolhas na ordem do cliente, com as repetidas juntas: Coca, Guaraná, Coca = 2x Coca e Guaraná.
+List<(OpcaoComplemento, int)> escolhasJuntas(Iterable<OpcaoComplemento> opcoes) {
+  final vezes = <String, int>{};
+  final primeira = <String, OpcaoComplemento>{};
+  for (final o in opcoes) {
+    primeira.putIfAbsent(o.id, () => o);
+    vezes[o.id] = (vezes[o.id] ?? 0) + 1;
+  }
+  return [for (final o in primeira.values) (o, vezes[o.id]!)];
+}
+
+/// "Bacon" ou "2x Bacon".
+String nomeComVezes(OpcaoComplemento o, int vezes) =>
+    vezes > 1 ? '${vezes}x ${o.nome}' : o.nome;
+
+/// A regra da etapa que deixa repetir, na língua do cliente ("Escolha 4 · pode repetir").
+String regraComRepeticao(GrupoComplemento g) {
+  final min = minEfetivo(g);
+  final livre = g.max >= GrupoComplemento.semLimite;
+  final quantas = min > 0
+      ? (g.max <= min ? 'Escolha $min' : livre ? 'Escolha $min ou mais' : 'Escolha $min a ${g.max}')
+      : (livre ? '' : 'Até ${g.max}');
+  return quantas.isEmpty ? 'Pode repetir' : '$quantas · pode repetir';
+}
 
 /// UUID v4 sem dependência externa (Random.secure).
 String uuidV4() {
@@ -123,10 +178,11 @@ class PedidoLocal {
     final porGrupo = <String>[];
     for (final g in i.produto.grupos) {
       final nomes = [
-        for (final o in i.selecoes[g.id] ?? const <OpcaoComplemento>[])
+        for (final (o, vezes) in escolhasJuntas(
+            i.selecoes[g.id] ?? const <OpcaoComplemento>[]))
           if (o.precoCentavosDelta == 0 &&
               (ExternalRef.codigoRegem(o.externalRefs) ?? '').isEmpty)
-            o.nome
+            nomeComVezes(o, vezes)
       ];
       if (nomes.isNotEmpty) porGrupo.add('${g.nome}: ${nomes.join(', ')}');
     }
@@ -143,8 +199,10 @@ class PedidoLocal {
   /// - idempotência via `idempotencyKey` (= uuid do pedido);
   /// - pagamento único no split `pagamentos[]`, `valor` em CENTAVOS;
   /// - itens SEMPRE por `codigoPdv` (de-para §4). Opção COM código PDV vira uma
-  ///   linha vendável (qtd = qtd do item); opção grátis SEM código vai na
-  ///   observação da linha. `senhaLocal` (senha de retirada) segue ao Regem.
+  ///   linha vendável (qtd = qtd do item), e a escolhida 2 vezes vira DUAS linhas
+  ///   — uma linha só com a quantidade dobrada, o Regem leria como produto à
+  ///   parte. Opção grátis SEM código vai na observação da linha. `senhaLocal`
+  ///   (senha de retirada) segue ao Regem.
   Map<String, dynamic> toJson({int? senhaLocal}) => {
         'idempotencyKey': uuid,
         if (cpf != null && cpf!.isNotEmpty) 'cpf': cpf,

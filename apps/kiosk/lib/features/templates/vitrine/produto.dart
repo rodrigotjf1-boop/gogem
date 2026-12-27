@@ -5,6 +5,7 @@ import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
 import '../comum/grupo_em_falta.dart';
+import '../comum/repetir_opcao.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../comum/selo.dart';
@@ -124,6 +125,7 @@ class _VitrineProdutoViewState extends State<VitrineProdutoView> with TickerProv
                                 selecionadas: p.selecoes[g.id] ?? const [],
                                 mov: mov,
                                 onToggle: (o) => p.onToggle(g, o),
+                                onMenos: (o) => p.onMenosOpcao?.call(g, o),
                               ),
                             ),
                           ],
@@ -218,18 +220,27 @@ class _Heroi extends StatelessWidget {
 /// "Até N") e os cards das opções em 4 colunas (raio 32; escolhida = borda `accent` +
 /// fundo `hi` + ✓). `max == 1` vira escolha única — quem troca a opção é a tela.
 class _Grupo extends StatelessWidget {
-  const _Grupo({required this.grupo, required this.selecionadas, required this.mov, required this.onToggle});
+  const _Grupo({
+    required this.grupo,
+    required this.selecionadas,
+    required this.mov,
+    required this.onToggle,
+    required this.onMenos,
+  });
   final GrupoComplemento grupo;
   final List<OpcaoComplemento> selecionadas;
   final Movimento mov;
   final void Function(OpcaoComplemento) onToggle;
+  final void Function(OpcaoComplemento) onMenos;
 
   @override
   Widget build(BuildContext context) {
     const t = vitrineTokens;
     final obrigatorio = minEfetivo(grupo) > 0;
     final ok = selecaoValida(grupo, selecionadas);
-    final regra = obrigatorio ? 'Obrigatório' : 'Até ${grupo.max}';
+    final regra = grupo.repete
+        ? regraComRepeticao(grupo)
+        : obrigatorio ? 'Obrigatório' : 'Até ${grupo.max}';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Flexible(
@@ -254,27 +265,48 @@ class _Grupo extends StatelessWidget {
       LayoutBuilder(builder: (context, c) {
         final esp = context.dz(14);
         final largura = (c.maxWidth - esp * 3) / 4;
-        return Wrap(spacing: esp, runSpacing: esp, children: [
+        final cartoes = [
           for (final o in grupo.opcoes)
             SizedBox(
               width: largura,
-              child: _CartaoOpcao(
+              child: ComRepeticao(
+                grupo: grupo,
                 opcao: o,
-                marcada: selecionadas.any((x) => x.id == o.id),
-                mov: mov,
-                onTap: () => onToggle(o),
+                selecionadas: selecionadas,
+                onMais: onToggle,
+                onMenos: onMenos,
+                tokens: t,
+                estica: true,
+                child: _CartaoOpcao(
+                  opcao: o,
+                  marcada: selecionadas.any((x) => x.id == o.id),
+                  comMarca: !grupo.repete || (o.imagemUrl ?? '').trim().isNotEmpty,
+                  mov: mov,
+                  onTap: () => onToggle(o),
+                ),
               ),
             ),
-        ]);
+        ];
+        if (!grupo.repete) return Wrap(spacing: esp, runSpacing: esp, children: cartoes);
+        return LinhasDeOpcoes(cartoes: cartoes, porLinha: 4, espaco: esp);
       }),
     ]);
   }
 }
 
 class _CartaoOpcao extends StatelessWidget {
-  const _CartaoOpcao({required this.opcao, required this.marcada, required this.mov, required this.onTap});
+  const _CartaoOpcao({
+    required this.opcao,
+    required this.marcada,
+    required this.mov,
+    required this.onTap,
+    this.comMarca = true,
+  });
   final OpcaoComplemento opcao;
   final bool marcada;
+
+  /// O ✓ no canto. Sem foto ele cobriria o nome, e com o contador o número já diz o que foi escolhido.
+  final bool comMarca;
   final Movimento mov;
   final VoidCallback onTap;
 
@@ -314,9 +346,9 @@ class _CartaoOpcao extends StatelessWidget {
       ]),
     );
     final d = context.dz(44);
-    Widget conteudo = Stack(children: [
+    Widget conteudo = Stack(fit: StackFit.passthrough, children: [
       cartao,
-      if (marcada)
+      if (marcada && comMarca)
         Positioned(
           top: context.dz(8),
           right: context.dz(8),
