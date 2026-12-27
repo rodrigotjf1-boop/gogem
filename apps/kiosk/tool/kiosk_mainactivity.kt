@@ -51,6 +51,9 @@ class MainActivity : FlutterActivity() {
     /** Entregue ao Android, o app é fechado em segundos; isto só solta a trava se não for. */
     private val prazoDoResultadoMs = 180_000L
 
+    /** Até 0,8 é a cópia do arquivo, de antes da pergunta. Acima disso, o Android já está instalando. */
+    private val andamentoDoSim = 0.85f
+
     /** Result pendente da transação TEF (completada no onActivityResult). */
     private var tefResult: MethodChannel.Result? = null
 
@@ -65,6 +68,23 @@ class MainActivity : FlutterActivity() {
     private var sessaoInstalacao: Int? = null
     private var soltaParaInstalar = false
     private var receptorLigado = false
+    private var perguntando = false
+
+    /**
+     * Depois do toque em Instalar o Android não espera por ninguém para fechar o app. O andamento da
+     * instalação avisa antes disso; a resposta da pergunta (onActivityResult) só vem quando a tela
+     * dela acaba de fechar, e às vezes tarde: o app era fechado com a tela presa (ERR-087).
+     */
+    private val andamentoDaInstalacao = object : PackageInstaller.SessionCallback() {
+        override fun onCreated(sessionId: Int) {}
+        override fun onBadgingChanged(sessionId: Int) {}
+        override fun onActiveChanged(sessionId: Int, active: Boolean) {}
+        override fun onFinished(sessionId: Int, success: Boolean) {}
+        override fun onProgressChanged(sessionId: Int, progress: Float) {
+            if (!perguntando || sessionId != sessaoInstalacao || progress < andamentoDoSim) return
+            soltarParaInstalar("pelo andamento")
+        }
+    }
 
     private val venceConfirmacao = Runnable {
         Log.i("GoGeM", "atualização: ninguém confirmou, a tela volta para a venda")
@@ -188,7 +208,7 @@ class MainActivity : FlutterActivity() {
             // que aconteceu é o receptor.
             principal.removeCallbacks(venceConfirmacao)
             if (sessaoInstalacao != null) {
-                soltarParaInstalar()
+                soltarParaInstalar("pela resposta da pergunta")
                 principal.postDelayed(venceResultado, prazoDoResultadoMs)
             }
             return
@@ -220,6 +240,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         principal.removeCallbacks(venceConfirmacao)
         principal.removeCallbacks(venceResultado)
+        pararDeOuvirOAndamento()
         soltarReceptor()
         super.onDestroy()
     }
@@ -361,7 +382,7 @@ class MainActivity : FlutterActivity() {
                 flags,
             )
             // Quem confirma na tela ainda vai tocar em Instalar: aí a tela solta depois do toque.
-            if (PoliticaDoTotem.ehDono(this)) soltarParaInstalar()
+            if (PoliticaDoTotem.ehDono(this)) soltarParaInstalar("antes de entregar")
             principal.postDelayed(venceResultado, prazoDoResultadoMs)
             packageManager.packageInstaller.openSession(sessao).use {
                 it.commit(pendente.intentSender)
@@ -375,9 +396,28 @@ class MainActivity : FlutterActivity() {
      * O Android fecha o app para trocar os arquivos. Com a tela presa nessa hora, a trava ficaria
      * sem dono e nada mais abriria (erro 101, ERR-042): solta antes; se não instalar, prende.
      */
-    private fun soltarParaInstalar() {
+    private fun soltarParaInstalar(quando: String) {
         soltaParaInstalar = true
         soltar()
+        Log.i("GoGeM", "atualização: a tela foi solta $quando")
+    }
+
+    private fun ouvirOAndamento() {
+        perguntando = true
+        try {
+            packageManager.packageInstaller.registerSessionCallback(andamentoDaInstalacao, principal)
+        } catch (e: Exception) {
+            Log.w("GoGeM", "atualização: sem o andamento, a tela solta pela resposta: ${e.message}")
+        }
+    }
+
+    private fun pararDeOuvirOAndamento() {
+        if (!perguntando) return
+        perguntando = false
+        try {
+            packageManager.packageInstaller.unregisterSessionCallback(andamentoDaInstalacao)
+        } catch (e: Exception) {
+        }
     }
 
     /**
@@ -386,6 +426,7 @@ class MainActivity : FlutterActivity() {
      */
     private fun abrirConfirmacao(confirmar: Intent) {
         principal.removeCallbacks(venceResultado)
+        ouvirOAndamento()
         try {
             startActivityForResult(confirmar, instalacaoRequest)
             principal.postDelayed(venceConfirmacao, prazoDaConfirmacaoMs)
@@ -406,6 +447,7 @@ class MainActivity : FlutterActivity() {
         sessaoInstalacao = null
         principal.removeCallbacks(venceConfirmacao)
         principal.removeCallbacks(venceResultado)
+        pararDeOuvirOAndamento()
         soltarReceptor()
         if (abandonar && sessao != null) {
             try {
