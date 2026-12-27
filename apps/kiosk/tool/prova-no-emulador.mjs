@@ -229,6 +229,11 @@ async function conferirATroca(oque, inicio) {
   const segundos = Math.round((Date.now() - inicio) / 1000);
   const { fechando } = await estado();
   console.log(`  ${oque}: ${segundos} s, com ${fechando} tentativa(s) do Android ainda fechando`);
+  // Quando o app soltou a tela e quando o Android o fechou, com a hora de cada um.
+  const ordem = (await sh('logcat -d -b main,system -v time'))
+    .split('\n')
+    .filter((l) => l.includes('a tela foi solta') || (l.includes('Killing') && l.includes(PACOTE)));
+  console.log(ordem.slice(0, 6).map((l) => `    ${l.trim()}`).join('\n') || '    (sem registro da ordem)');
   const log = await sh('logcat -d -b system -v brief');
   conferir(!log.includes('Lock Task Mode violation'), 'a tela foi solta antes da troca');
   await esperar('as tentativas do Android sumirem', 60, async () => (await estado()).fechando === 0);

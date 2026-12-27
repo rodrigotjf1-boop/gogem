@@ -59,7 +59,9 @@ não deixa um app fechado abrir uma tela.
 
 A tela é solta antes da troca de versão (`soltarParaInstalar`). Com ela presa, a trava fica sem dono, o
 Android não consegue abrir mais nada e reinicia sozinho cerca de 1 minuto depois: era assim até a 0.6.13
-(ERR-087).
+(ERR-087). O dono do aparelho solta antes de entregar o arquivo. Nos demais, quem avisa é o andamento da
+instalação, logo depois do toque em Instalar: a resposta da pergunta (`onActivityResult`) às vezes chega
+depois de o Android já ter fechado o app.
 
 ## 5. A prova
 
