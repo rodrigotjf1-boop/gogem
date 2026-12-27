@@ -28,6 +28,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
@@ -65,15 +66,18 @@ class MainActivity : FlutterActivity() {
 
     /** Resposta pendente da instalação: só sai quando ela acaba SEM trocar o app. */
     private var instalacaoResult: MethodChannel.Result? = null
-    private var sessaoInstalacao: Int? = null
-    private var soltaParaInstalar = false
+    @Volatile private var sessaoInstalacao: Int? = null
+    @Volatile private var soltaParaInstalar = false
     private var receptorLigado = false
-    private var perguntando = false
+
+    /** Só existe com a pergunta "Instalar?" na tela. */
+    private var linhaDoAndamento: HandlerThread? = null
 
     /**
      * Depois do toque em Instalar o Android não espera por ninguém para fechar o app. O andamento da
      * instalação avisa antes disso; a resposta da pergunta (onActivityResult) só vem quando a tela
      * dela acaba de fechar, e às vezes tarde: o app era fechado com a tela presa (ERR-087).
+     * Roda numa linha própria: a principal pode estar ocupada justo nessa hora.
      */
     private val andamentoDaInstalacao = object : PackageInstaller.SessionCallback() {
         override fun onCreated(sessionId: Int) {}
@@ -81,7 +85,7 @@ class MainActivity : FlutterActivity() {
         override fun onActiveChanged(sessionId: Int, active: Boolean) {}
         override fun onFinished(sessionId: Int, success: Boolean) {}
         override fun onProgressChanged(sessionId: Int, progress: Float) {
-            if (!perguntando || sessionId != sessaoInstalacao || progress < andamentoDoSim) return
+            if (soltaParaInstalar || sessionId != sessaoInstalacao || progress < andamentoDoSim) return
             soltarParaInstalar("pelo andamento")
         }
     }
@@ -403,21 +407,26 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun ouvirOAndamento() {
-        perguntando = true
+        if (linhaDoAndamento != null) return
+        val linha = HandlerThread("gogem-atualizacao")
+        linhaDoAndamento = linha
         try {
-            packageManager.packageInstaller.registerSessionCallback(andamentoDaInstalacao, principal)
+            linha.start()
+            packageManager.packageInstaller
+                .registerSessionCallback(andamentoDaInstalacao, Handler(linha.looper))
         } catch (e: Exception) {
             Log.w("GoGeM", "atualização: sem o andamento, a tela solta pela resposta: ${e.message}")
         }
     }
 
     private fun pararDeOuvirOAndamento() {
-        if (!perguntando) return
-        perguntando = false
+        val linha = linhaDoAndamento ?: return
+        linhaDoAndamento = null
         try {
             packageManager.packageInstaller.unregisterSessionCallback(andamentoDaInstalacao)
         } catch (e: Exception) {
         }
+        linha.quitSafely()
     }
 
     /**
