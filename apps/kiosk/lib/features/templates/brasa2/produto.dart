@@ -4,6 +4,7 @@ import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
 import '../comum/grupo_em_falta.dart';
+import '../comum/repetir_opcao.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../comum/selo.dart';
@@ -215,6 +216,7 @@ class _Brasa2ProdutoState extends State<Brasa2Produto> with TickerProviderStateM
                 selecionadas: p.selecoes[g.id] ?? const [],
                 mov: mov,
                 onToggle: (o) => p.onToggle(g, o),
+                onMenos: (o) => p.onMenosOpcao?.call(g, o),
               ),
             ),
           ],
@@ -252,17 +254,26 @@ class _Brasa2ProdutoState extends State<Brasa2Produto> with TickerProviderStateM
 /// Um grupo de complemento: título em CAIXA ALTA com a regra ("Obrigatório" / "Até N") e as
 /// opções em cards — com foto, grade de 4; só texto, grade de 2 com "+ R$" ou "incluso".
 class _Grupo extends StatelessWidget {
-  const _Grupo({required this.grupo, required this.selecionadas, required this.mov, required this.onToggle});
+  const _Grupo({
+    required this.grupo,
+    required this.selecionadas,
+    required this.mov,
+    required this.onToggle,
+    required this.onMenos,
+  });
   final GrupoComplemento grupo;
   final List<OpcaoComplemento> selecionadas;
   final Movimento mov;
   final ValueChanged<OpcaoComplemento> onToggle;
+  final ValueChanged<OpcaoComplemento> onMenos;
 
   @override
   Widget build(BuildContext context) {
     final min = minEfetivo(grupo);
     final ok = selecaoValida(grupo, selecionadas);
-    final regra = min > 0 ? (grupo.max > 1 ? 'Obrigatório · até ${grupo.max}' : 'Obrigatório') : 'Até ${grupo.max}';
+    final regra = grupo.repete
+        ? regraComRepeticao(grupo)
+        : min > 0 ? (grupo.max > 1 ? 'Obrigatório · até ${grupo.max}' : 'Obrigatório') : 'Até ${grupo.max}';
     // Obrigatório ainda sem escolha: o selo vem CHEIO na cor de destaque (antes era só o texto
     // laranja num fundo discreto e passava despercebido — pedido do dono, 09/12/2026).
     final pendente = min > 0 && !ok;
@@ -299,12 +310,20 @@ class _Grupo extends StatelessWidget {
             if (j > 0) SizedBox(width: espaco),
             Expanded(
               child: i + j < ops.length
-                  ? _Opcao(
+                  ? ComRepeticao(
+                      grupo: grupo,
                       opcao: ops[i + j],
-                      marcada: selecionadas.any((x) => x.id == ops[i + j].id),
-                      comFoto: comFoto,
-                      mov: mov,
-                      onTap: () => onToggle(ops[i + j]),
+                      selecionadas: selecionadas,
+                      onMais: onToggle,
+                      onMenos: onMenos,
+                      tokens: _t,
+                      child: _Opcao(
+                        opcao: ops[i + j],
+                        marcada: selecionadas.any((x) => x.id == ops[i + j].id),
+                        comFoto: comFoto,
+                        mov: mov,
+                        onTap: () => onToggle(ops[i + j]),
+                      ),
                     )
                   : const SizedBox.shrink(),
             ),

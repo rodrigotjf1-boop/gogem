@@ -114,6 +114,7 @@ class ProdutoProps {
     this.grupoEmFalta,
     this.avisoDeFalta = 0,
     this.onTentarAdicionar,
+    this.onMenosOpcao,
   });
 
   final Produto produto;
@@ -121,6 +122,8 @@ class ProdutoProps {
   final int qtd;
   final bool valido;
   final int totalCentavos;
+
+  /// O toque na opção: marca/desmarca ou, na etapa que deixa repetir, soma uma.
   final void Function(GrupoComplemento, OpcaoComplemento) onToggle;
   final VoidCallback onMenos;
   final VoidCallback onMais;
@@ -138,6 +141,9 @@ class ProdutoProps {
   /// "Adicionar" tocado com obrigatório pendente. O botão do modelo usa
   /// `valido ? onAdicionar : onTentarAdicionar` — nulo deixa o botão apagado, como antes.
   final VoidCallback? onTentarAdicionar;
+
+  /// O "−" da opção na etapa que deixa repetir (o modelo a envolve em `ComRepeticao`).
+  final void Function(GrupoComplemento, OpcaoComplemento)? onMenosOpcao;
 }
 
 class PecaTambemProps {

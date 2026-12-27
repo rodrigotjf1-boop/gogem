@@ -6,8 +6,10 @@ import 'package:gogem_kiosk/domain/order/order_models.dart';
 Map<String, dynamic> _corpo({
   bool produtoDisponivel = true,
   bool baconDisponivel = true,
+  int min = 0,
   Object? max = 3,
   bool obrigatorio = false,
+  Object? permiteRepetir,
 }) =>
     {
       'versao': 5,
@@ -30,9 +32,10 @@ Map<String, dynamic> _corpo({
               {
                 'id': 'g1',
                 'nome': 'Adicionais',
-                'min': 0,
+                'min': min,
                 'max': max,
                 'obrigatorio': obrigatorio,
+                if (permiteRepetir != null) 'permiteRepetir': permiteRepetir,
                 'opcoes': [
                   {
                     'id': 'bacon',
@@ -107,6 +110,50 @@ void main() {
     test('max numérico continua valendo', () {
       final g = _menu(_corpo(max: 1)).porId('p1')!.grupos.single;
       expect(g.max, 1);
+    });
+  });
+
+  // Os combos "Esgotado" (26/12/2026): a etapa pede mais escolhas do que tem opções.
+  group('ERR-094 — etapa que deixa repetir a opção', () {
+    test('pede 4 com 3 opções: à venda quando deixa repetir, fora quando não deixa', () {
+      expect(_menu(_corpo(min: 4, max: 4, permiteRepetir: true)).porId('p1')!.disponivel, isTrue);
+      expect(_menu(_corpo(min: 4, max: 4)).porId('p1')!.disponivel, isFalse);
+      expect(_menu(_corpo(min: 4, max: 4, permiteRepetir: false)).porId('p1')!.disponivel, isFalse);
+    });
+
+    test('com uma opção só à venda continua dando para completar; sem nenhuma, sai', () {
+      final corpo = _corpo(min: 4, max: 4, permiteRepetir: true);
+      final uma = _menu(corpo, const Disponibilidade(opcoesIndisponiveis: {'bacon', 'cheddar'}));
+      expect(uma.porId('p1')!.disponivel, isTrue);
+      // A marca não se perde quando a opção esgotada sai da lista.
+      expect(uma.porId('p1')!.grupos.single.repete, isTrue);
+      final nenhuma =
+          _menu(corpo, const Disponibilidade(opcoesIndisponiveis: {'bacon', 'cheddar', 'ovo'}));
+      expect(nenhuma.porId('p1')!.disponivel, isFalse);
+    });
+
+    test('sem máximo, o teto é o da venda no Regem', () {
+      final g = _menu(_corpo(max: null, permiteRepetir: true)).porId('p1')!.grupos.single;
+      expect(g.max, GrupoComplemento.semLimite);
+      expect(regraComRepeticao(g), 'Pode repetir');
+    });
+
+    test('de escolha única não vira contador, mesmo com a marca', () {
+      final g = _menu(_corpo(max: 1, permiteRepetir: true)).porId('p1')!.grupos.single;
+      expect(g.repete, isFalse);
+    });
+
+    test('a regra na língua do cliente', () {
+      String regra(int min, Object? max, [bool obrigatorio = false]) => regraComRepeticao(
+          _menu(_corpo(min: min, max: max, obrigatorio: obrigatorio, permiteRepetir: true))
+              .porId('p1')!
+              .grupos
+              .single);
+      expect(regra(4, 4), 'Escolha 4 · pode repetir');
+      expect(regra(2, 4), 'Escolha 2 a 4 · pode repetir');
+      expect(regra(0, 4, true), 'Escolha 1 a 4 · pode repetir');
+      expect(regra(0, 4), 'Até 4 · pode repetir');
+      expect(regra(2, null), 'Escolha 2 ou mais · pode repetir');
     });
   });
 

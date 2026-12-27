@@ -637,6 +637,9 @@ model ComplementoGrupo {
   min         Int      @default(0)
   max         Int?
   obrigatorio Boolean  @default(false)
+  /// A mesma opção mais de uma vez ("Mais de uma, com repetição" no Regem). A etapa que vem do
+  /// Regem segue a regra de lá a cada sincronização.
+  permiteRepetir Boolean @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

@@ -53,6 +53,16 @@ export class CreateGrupoDto {
   obrigatorio?: boolean;
 
   @ApiProperty({
+    description:
+      'Se a mesma opção pode ser escolhida mais de uma vez. A etapa que vem do Regem segue a regra de lá.',
+    required: false,
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  permiteRepetir?: boolean;
+
+  @ApiProperty({
     description: 'Ordem de exibição.',
     required: false,
     default: 0,

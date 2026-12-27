@@ -246,10 +246,10 @@ class _LinhaState extends State<_Linha> with SingleTickerProviderStateMixin {
               Text(formatCentavos(item.totalCentavos),
                   style: brasaTexto(context, 34, peso: FontWeight.w800, altura: 1.25)),
             ]),
-            for (final o in item.todasOpcoes)
+            for (final (o, vezes) in escolhasJuntas(item.todasOpcoes))
               Padding(
                 padding: EdgeInsets.only(top: context.dz(4)),
-                child: Text('${o.precoCentavosDelta > 0 ? '+ ' : ''}${o.nome}',
+                child: Text('${o.precoCentavosDelta > 0 ? '+ ' : ''}${nomeComVezes(o, vezes)}',
                     style: brasaTexto(context, 24, cor: _t.muted, altura: 1.3)),
               ),
             SizedBox(height: context.dz(12)),

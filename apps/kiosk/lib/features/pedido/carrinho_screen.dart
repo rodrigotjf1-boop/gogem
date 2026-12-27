@@ -7,6 +7,7 @@ import '../../data/catalog/aparencia.dart';
 import '../../data/catalog/catalog_sync.dart';
 import '../../domain/order/cart.dart';
 import '../gogen/gogen_carrinho.dart';
+import '../templates/comum/catalogo_dados.dart' show descricaoSelecoes;
 import '../templates/kiosk_template.dart';
 
 class CarrinhoScreen extends ConsumerWidget {
@@ -72,7 +73,7 @@ class CarrinhoScreen extends ConsumerWidget {
                                   Text(item.produto.nome, style: t.titleLarge),
                                   if (item.todasOpcoes.isNotEmpty)
                                     Text(
-                                      item.todasOpcoes.map((o) => o.nome).join(' · '),
+                                      descricaoSelecoes(item).join(' · '),
                                       style: t.bodyMedium,
                                     ),
                                   const SizedBox(height: 6),

@@ -120,6 +120,46 @@ function comGrupoExistente(
   prisma.complementoOpcao.findMany.mockResolvedValue(opcoes);
 }
 
+describe('importar — a etapa que deixa repetir a opção (27/12/2026)', () => {
+  const comRegra = (regra?: string) => {
+    const c = catalogo([opcao('ro-a', 'Lanche 07', 'C-840', 1)]);
+    if (regra) Object.assign(c.produtos[0].grupos[0], { regra });
+    return c;
+  };
+
+  it('etapa nova nasce com a regra do Regem; sem a regra (Regem antigo), sem repetir', async () => {
+    for (const [regra, espera] of [
+      ['varias_com_repeticao', true],
+      ['varias_sem_repeticao', false],
+      [undefined, false],
+    ] as const) {
+      const { service, prisma, client } = makeService();
+      client.fetchCatalogo.mockResolvedValue(comRegra(regra));
+      await service.importar();
+      expect(
+        prisma.complementoGrupo.create.mock.calls[0][0].data.permiteRepetir,
+      ).toBe(espera);
+    }
+  });
+
+  it('etapa que já existe segue o Regem; o Regem antigo não mexe no que o painel pôs', async () => {
+    for (const [regra, espera] of [
+      ['varias_com_repeticao', { permiteRepetir: true }],
+      [undefined, {}],
+    ] as const) {
+      const { service, prisma, client } = makeService();
+      comGrupoExistente(prisma, []);
+      client.fetchCatalogo.mockResolvedValue(comRegra(regra));
+      await service.importar();
+      const { permiteRepetir } =
+        prisma.complementoGrupo.update.mock.calls[0][0].data;
+      expect(permiteRepetir === undefined ? {} : { permiteRepetir }).toEqual(
+        espera,
+      );
+    }
+  });
+});
+
 describe('importar — opções de mesmo nome no mesmo grupo (ERR-040)', () => {
   beforeEach(() => vi.clearAllMocks());
 

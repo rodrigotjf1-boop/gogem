@@ -6,6 +6,9 @@ import { AparenciaService } from '../aparencia/aparencia.service';
 import { RegemConfigResolver } from '../integracoes/regem/regem-config.resolver';
 import { codigoPdvRegem } from '../common/codigo-pdv';
 
+/** Etapa que deixa repetir a opção e não tem máximo: o mesmo teto da venda no Regem. */
+const SEM_LIMITE_COM_REPETICAO = 99;
+
 /** Totais do catálogo publicado (retornados no publicar). */
 export interface PublicarTotais {
   categorias: number;
@@ -398,8 +401,13 @@ export class CatalogoPublicacaoService {
             // `max` nulo = SEM LIMITE. O totem espera um número e lia o nulo como 1 — o
             // grupo "escolha quantos quiser" virava escolha única (ERR-025). O teto é o
             // número de opções, como o Regem já faz no servidor da loja.
-            max: pc.grupo.max ?? Math.max(opcoes.length, 1),
+            max:
+              pc.grupo.max ??
+              (pc.grupo.permiteRepetir
+                ? SEM_LIMITE_COM_REPETICAO
+                : Math.max(opcoes.length, 1)),
             obrigatorio: pc.grupo.obrigatorio,
+            permiteRepetir: pc.grupo.permiteRepetir,
             ordem: pc.ordem,
             opcoes: opcoes.map((o) => ({
               id: o.id,
@@ -477,9 +485,11 @@ interface CatalogoSnapshot {
       id: string;
       nome: string;
       min: number;
-      /** Sempre um número: "sem limite" sai como o total de opções. */
+      /** Sempre um número: "sem limite" sai como o total de opções (99 quando pode repetir). */
       max: number;
       obrigatorio: boolean;
+      /** A mesma opção mais de uma vez. O totem anterior à 0.6.15 ignora o campo. */
+      permiteRepetir: boolean;
       ordem: number;
       opcoes: Array<{
         id: string;

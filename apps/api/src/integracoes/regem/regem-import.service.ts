@@ -253,7 +253,78 @@ export class RegemImportService {
       );
     }
     alterados += await this.sincronizarOpcoes(alvo, catalogo, dispSegue);
+    alterados += await this.sincronizarEtapas(alvo, catalogo);
     return { verificados, alterados };
+  }
+
+  /**
+   * "Pode repetir a opção" das etapas JÁ importadas segue o Regem a cada ciclo (27/12/2026). O
+   * combo de 4 escolhas com 3 opções aparecia esgotado no totem porque o GoGeM não sabia que a
+   * etapa deixa repetir — e só importar de novo não pode ser o conserto.
+   *
+   * A etapa não guarda o id dela no Regem: o par é o produto (id ou código) + o nome da etapa,
+   * como no `importar`. A etapa usada por vários produtos em que o Regem diz coisas diferentes,
+   * e o Regem antigo (sem `regra`), não mudam nada.
+   */
+  private async sincronizarEtapas(
+    cardapioId: string,
+    catalogo: RegemCatalogo,
+  ): Promise<number> {
+    const porId = new Map<string, RegemGrupo[]>();
+    const porCodigo = new Map<string, RegemGrupo[]>();
+    let sabe = false;
+    for (const rp of catalogo.produtos ?? []) {
+      const grupos = rp.grupos ?? [];
+      sabe ||= grupos.some((g) => repeteNoRegem(g) !== null);
+      const id = idDoRegem(rp);
+      if (id) porId.set(id, grupos);
+      const codigo = (rp.codigo ?? '').trim();
+      if (codigo) porCodigo.set(codigo, grupos);
+    }
+    if (!sabe) return 0;
+
+    const links = await this.prisma.produtoComplemento.findMany({
+      where: { produto: { cardapioId } },
+      select: {
+        produto: { select: { externalRefs: true } },
+        grupo: { select: { id: true, nome: true, permiteRepetir: true } },
+      },
+    });
+    const etapas = new Map<string, { hoje: boolean; regem: Set<boolean> }>();
+    for (const { produto, grupo } of links) {
+      const ref = refDoRegem(produto.externalRefs);
+      const doRegem = ref ? casarNoRegem(ref, porId, porCodigo) : undefined;
+      for (const rg of doRegem ?? []) {
+        const repete = repeteNoRegem(rg);
+        if (repete === null || normalizar(rg.nome) !== normalizar(grupo.nome))
+          continue;
+        const e = etapas.get(grupo.id) ?? {
+          hoje: grupo.permiteRepetir,
+          regem: new Set<boolean>(),
+        };
+        e.regem.add(repete);
+        etapas.set(grupo.id, e);
+      }
+    }
+
+    let alterados = 0;
+    for (const permiteRepetir of [true, false]) {
+      const ids = [...etapas]
+        .filter(
+          ([, e]) =>
+            e.regem.size === 1 &&
+            e.regem.has(permiteRepetir) &&
+            e.hoje !== permiteRepetir,
+        )
+        .map(([id]) => id);
+      if (!ids.length) continue;
+      await this.prisma.complementoGrupo.updateMany({
+        where: { id: { in: ids } },
+        data: { permiteRepetir },
+      });
+      alterados += ids.length;
+    }
+    return alterados;
   }
 
   /**
@@ -712,6 +783,7 @@ export class RegemImportService {
 
     for (const rg of grupos ?? []) {
       let grupoId: string;
+      const repete = repeteNoRegem(rg);
       const existente = grupoPorNome.get(normalizar(rg.nome));
       if (existente) {
         await this.prisma.complementoGrupo.update({
@@ -721,6 +793,7 @@ export class RegemImportService {
             min: rg.min ?? 0,
             max: rg.max ?? null,
             obrigatorio: rg.obrigatorio ?? false,
+            ...(repete === null ? {} : { permiteRepetir: repete }),
           },
         });
         resumo.grupos.atualizados += 1;
@@ -731,6 +804,7 @@ export class RegemImportService {
           min: rg.min ?? 0,
           max: rg.max ?? null,
           obrigatorio: rg.obrigatorio ?? false,
+          permiteRepetir: repete ?? false,
         } satisfies Omit<
           Prisma.ComplementoGrupoUncheckedCreateInput,
           'tenantId'
@@ -877,6 +951,15 @@ export function disponivelNoGogem(rp: RegemProduto): boolean {
  */
 export function disponivelDaOpcao(ro: RegemOpcao): boolean | null {
   return typeof ro.disponivel === 'boolean' ? ro.disponivel : null;
+}
+
+/**
+ * A etapa deixa escolher a mesma opção mais de uma vez? `null` quando o Regem não diz a regra
+ * (anterior a 27/12/2026 — quem chama não muda nada).
+ */
+export function repeteNoRegem(rg: RegemGrupo): boolean | null {
+  const regra = (rg.regra ?? '').trim();
+  return regra ? regra === 'varias_com_repeticao' : null;
 }
 
 /** Normaliza um nome para casamento: trim + lower-case. */

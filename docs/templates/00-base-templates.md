@@ -270,6 +270,12 @@ As medidas específicas estão em cada arquivo de template. Aqui fica o **conte�
 - Um bloco por `GrupoComplemento`:
   - Título com "Obrigatório" ou "Até N".
   - `max == 1` vira opção única (radio). Senão, múltipla, respeitando `max`.
+  - Etapa que deixa repetir a opção (`grupo.repete`, a regra "com repetição" do Regem): cada cartão
+    vai dentro de `ComRepeticao` (`comum/repetir_opcao.dart`), que põe o "− 1 +" embaixo, e a regra
+    escrita vem de `regraComRepeticao` ("Escolha 4 · pode repetir"). O toque no cartão também soma
+    um. Os cartões da mesma linha têm a mesma altura, para os contadores se alinharem. Sem foto, o ✓
+    não pode cobrir o nome. O teste `test/templates/repetir_todos_test.dart` passa por todo modelo
+    registrado.
   - Opção indisponível aparece desabilitada, com o preço `+ R$` do delta.
 - Rodapé com `Quantidade` e botão **Adicionar · R$ total**, desabilitado quando `!valido`.
 - **Voltar:** botão X no topo da foto.

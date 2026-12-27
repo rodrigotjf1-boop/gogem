@@ -4,6 +4,7 @@ import '../../../core/util/moeda.dart';
 import '../../../data/catalog/catalog_models.dart';
 import '../../../domain/order/order_models.dart';
 import '../comum/grupo_em_falta.dart';
+import '../comum/repetir_opcao.dart';
 import '../comum/produto_arte.dart';
 import '../comum/quantidade.dart';
 import '../comum/selo.dart';
@@ -235,6 +236,7 @@ class _Corpo extends StatelessWidget {
               grupo: g,
               selecionadas: p.selecoes[g.id] ?? const [],
               onToggle: (o) => p.onToggle(g, o),
+              onMenos: (o) => p.onMenosOpcao?.call(g, o),
               mov: p.mov,
             ),
           ),
@@ -248,10 +250,17 @@ class _Corpo extends StatelessWidget {
 /// as opções em cards de 4 colunas (borda `line`; marcada com borda no acento, fundo `hi`
 /// e ✓ no canto).
 class _Grupo extends StatelessWidget {
-  const _Grupo({required this.grupo, required this.selecionadas, required this.onToggle, required this.mov});
+  const _Grupo({
+    required this.grupo,
+    required this.selecionadas,
+    required this.onToggle,
+    required this.onMenos,
+    required this.mov,
+  });
   final GrupoComplemento grupo;
   final List<OpcaoComplemento> selecionadas;
   final void Function(OpcaoComplemento) onToggle;
+  final void Function(OpcaoComplemento) onMenos;
   final Movimento mov;
 
   @override
@@ -280,7 +289,10 @@ class _Grupo extends StatelessWidget {
             color: obrigatorio && !ok ? _t.hi : _t.surface2,
             borderRadius: BorderRadius.circular(20 * k),
           ),
-          child: Text(obrigatorio ? 'Obrigatório' : 'Até ${grupo.max}',
+          child: Text(
+              grupo.repete
+                  ? regraComRepeticao(grupo)
+                  : obrigatorio ? 'Obrigatório' : 'Até ${grupo.max}',
               style: _t.texto(20 * k, peso: FontWeight.w800, cor: obrigatorio && !ok ? _t.accent : _t.muted)),
         ),
       ]),
@@ -293,12 +305,22 @@ class _Grupo extends StatelessWidget {
               if (i > 0) SizedBox(width: 14 * k),
               Expanded(
                 child: i < linhas[l].length
-                    ? _Opcao(
+                    ? ComRepeticao(
+                        grupo: grupo,
                         opcao: linhas[l][i],
-                        marcada: selecionadas.any((x) => x.id == linhas[l][i].id),
-                        comImagem: comImagem,
-                        onTap: () => onToggle(linhas[l][i]),
-                        mov: mov,
+                        selecionadas: selecionadas,
+                        onMais: onToggle,
+                        onMenos: onMenos,
+                        tokens: _t,
+                        estica: true,
+                        child: _Opcao(
+                          opcao: linhas[l][i],
+                          marcada: selecionadas.any((x) => x.id == linhas[l][i].id),
+                          comImagem: comImagem,
+                          comMarca: comImagem || !grupo.repete,
+                          onTap: () => onToggle(linhas[l][i]),
+                          mov: mov,
+                        ),
                       )
                     : const SizedBox.shrink(),
               ),
@@ -317,10 +339,14 @@ class _Opcao extends StatelessWidget {
     required this.comImagem,
     required this.onTap,
     required this.mov,
+    this.comMarca = true,
   });
   final OpcaoComplemento opcao;
   final bool marcada;
   final bool comImagem;
+
+  /// O ✓ no canto. Sem foto ele cobriria o nome, e com o contador o número já diz o que foi escolhido.
+  final bool comMarca;
   final VoidCallback onTap;
   final Movimento mov;
 
@@ -373,7 +399,7 @@ class _Opcao extends StatelessWidget {
               ],
             ]),
           ),
-          if (marcada)
+          if (marcada && comMarca)
             Positioned(
               top: 8 * k,
               right: 8 * k,

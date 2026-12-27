@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/util/moeda.dart';
 import '../../data/catalog/catalog_models.dart';
 import '../../domain/order/order_models.dart';
+import '../templates/comum/repetir_opcao.dart';
 import '../catalogo/produto_imagem.dart';
 import 'gogen_tokens.dart';
 
@@ -21,6 +22,7 @@ class GogenProdutoView extends StatelessWidget {
     required this.onMais,
     required this.onAdicionar,
     required this.onVoltar,
+    this.onMenosOpcao,
   });
 
   final Produto produto;
@@ -29,6 +31,9 @@ class GogenProdutoView extends StatelessWidget {
   final bool valido;
   final int totalCentavos;
   final void Function(GrupoComplemento, OpcaoComplemento) onToggle;
+
+  /// O "−" da opção na etapa que deixa repetir.
+  final void Function(GrupoComplemento, OpcaoComplemento)? onMenosOpcao;
   final VoidCallback onMenos;
   final VoidCallback onMais;
   final VoidCallback onAdicionar;
@@ -85,6 +90,7 @@ class GogenProdutoView extends StatelessWidget {
                     grupo: g,
                     selecionadas: selecoes[g.id] ?? const [],
                     onToggle: (o) => onToggle(g, o),
+                    onMenos: (o) => onMenosOpcao?.call(g, o),
                   ),
                 const SizedBox(height: 8),
               ],
@@ -105,16 +111,20 @@ class GogenProdutoView extends StatelessWidget {
 }
 
 class _GrupoCard extends StatelessWidget {
-  const _GrupoCard({required this.grupo, required this.selecionadas, required this.onToggle});
+  const _GrupoCard(
+      {required this.grupo, required this.selecionadas, required this.onToggle, required this.onMenos});
   final GrupoComplemento grupo;
   final List<OpcaoComplemento> selecionadas;
   final void Function(OpcaoComplemento) onToggle;
+  final void Function(OpcaoComplemento) onMenos;
 
   @override
   Widget build(BuildContext context) {
     final min = minEfetivo(grupo);
     final ok = selecaoValida(grupo, selecionadas);
-    final regra = grupo.max <= 1
+    final regra = grupo.repete
+        ? regraComRepeticao(grupo)
+        : grupo.max <= 1
         ? (min > 0 ? 'escolha 1' : 'até 1')
         : (min > 0 ? 'escolha $min a ${grupo.max}' : 'até ${grupo.max}');
     return Container(
@@ -156,6 +166,19 @@ class _GrupoCard extends StatelessWidget {
             marcada: selecionadas.any((x) => x.id == o.id),
             radio: grupo.max <= 1,
             onTap: () => onToggle(o),
+            contador: !grupo.repete
+                ? null
+                : ContadorDaOpcao(
+                    grupo: grupo,
+                    opcao: o,
+                    selecionadas: selecionadas,
+                    onMais: onToggle,
+                    onMenos: onMenos,
+                    destaque: GogenColors.flame1,
+                    noDestaque: Colors.white,
+                    tinta: GogenColors.ink,
+                    borda: const Color(0x33000000),
+                  ),
           ),
       ]),
     );
@@ -163,11 +186,15 @@ class _GrupoCard extends StatelessWidget {
 }
 
 class _OpcaoTile extends StatelessWidget {
-  const _OpcaoTile({required this.opcao, required this.marcada, required this.radio, required this.onTap});
+  const _OpcaoTile(
+      {required this.opcao, required this.marcada, required this.radio, required this.onTap, this.contador});
   final OpcaoComplemento opcao;
   final bool marcada;
   final bool radio;
   final VoidCallback onTap;
+
+  /// O "− 1 +" da etapa que deixa repetir.
+  final Widget? contador;
 
   @override
   Widget build(BuildContext context) {
@@ -195,6 +222,7 @@ class _OpcaoTile extends StatelessWidget {
           if (opcao.precoCentavosDelta != 0)
             Text('+ ${formatCentavos(opcao.precoCentavosDelta)}',
                 style: const TextStyle(fontSize: 16, color: GogenColors.flame1, fontWeight: FontWeight.w700)),
+          if (contador != null) ...[const SizedBox(width: 12), contador!],
         ]),
       ),
     );

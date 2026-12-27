@@ -48,6 +48,11 @@ export interface RegemGrupo {
   min: number;
   max: number | null;
   obrigatorio: boolean;
+  /**
+   * Regra da etapa no Regem: `uma`, `varias_sem_repeticao` ou `varias_com_repeticao`. Ausente =
+   * Regem anterior a 27/12/2026 (não se sabe: nada muda).
+   */
+  regra?: string | null;
   ordem: number;
   opcoes: RegemOpcao[];
 }

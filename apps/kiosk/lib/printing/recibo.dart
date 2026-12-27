@@ -21,9 +21,9 @@ Uint8List montarCupom(PedidoLocal pedido, String senha,
   for (final i in pedido.itens) {
     b.itemValor('${i.quantidade}x ${i.produto.nome}',
         formatCentavos(i.totalCentavos));
-    for (final o in i.todasOpcoes) {
-      b.texto('   + ${o.nome}'
-          '${o.precoCentavosDelta != 0 ? ' (${formatCentavos(o.precoCentavosDelta)})' : ''}');
+    for (final (o, vezes) in escolhasJuntas(i.todasOpcoes)) {
+      b.texto('   + ${nomeComVezes(o, vezes)}'
+          '${o.precoCentavosDelta != 0 ? ' (${formatCentavos(o.precoCentavosDelta * vezes)})' : ''}');
     }
     if (i.observacao.isNotEmpty) b.texto('   obs: ${i.observacao}');
   }
