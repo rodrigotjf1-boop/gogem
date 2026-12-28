@@ -127,7 +127,11 @@ class _ConfirmacaoScreenState extends ConsumerState<ConfirmacaoScreen>
               builder: (_, __) => GogemRobot(size: 260, paperExtent: _print.value),
             ),
             const SizedBox(height: 24),
-            Text('PEDIDO CONFIRMADO!', style: t.headlineMedium),
+            Text(
+                widget.dinheiro && widget.provisoria
+                    ? textoVaAoCaixa.toUpperCase()
+                    : 'PEDIDO CONFIRMADO!',
+                style: t.headlineMedium),
             const SizedBox(height: 8),
             Text(
                 widget.provisoria

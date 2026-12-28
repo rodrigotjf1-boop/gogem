@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import '../../data/catalog/aparencia.dart';
 import '../../data/catalog/catalog_models.dart';
 import 'brasa2/brasa2_template.dart';
+import 'comum/sucesso_comum.dart';
 import 'diner/diner_template.dart';
 import 'estudio/estudio_template.dart';
 import 'movimento.dart';
@@ -264,6 +265,12 @@ class SucessoProps {
 
   /// `true` = a loja não respondeu a tempo: [senha] é a do totem, e o balcão vai chamar outra.
   final bool provisoria;
+
+  String get titulo => !dinheiro
+      ? 'Pedido confirmado!'
+      : provisoria
+          ? textoVaAoCaixa
+          : 'Pedido enviado!';
 
   String get rotuloDaSenha => provisoria ? 'Senha provisória' : 'Sua senha';
 

@@ -66,8 +66,8 @@ class GogenSucessoView extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 28),
-                    const Text('Pedido confirmado!',
-                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 34, color: GogenColors.ink)),
+                    Text(dinheiro && provisoria ? textoVaAoCaixa : 'Pedido confirmado!',
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 34, color: GogenColors.ink)),
                     const SizedBox(height: 6),
                     Text(
                         provisoria

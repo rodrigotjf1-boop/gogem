@@ -15,6 +15,11 @@ EscPosBuilder _cabecalho(PedidoLocal pedido, String loja) => EscPosBuilder()
 /// [provisoria]: a loja não respondeu a tempo e [senha] é a do totem — o balcão vai chamar outro
 /// número. O papel diz isso e manda o cliente mostrá-lo, senão ele espera por um número que
 /// ninguém chama.
+///
+/// Em DINHEIRO e sem a resposta da loja, o pedido só existe neste papel: ninguém o vê na tela do
+/// caixa, e o cliente ficaria parado diante de quem não sabe dele. O papel fala então com o
+/// CAIXA — procurar, lançar os itens e, se o pedido chegar depois pela fila, cancelar o que
+/// chegou (senão são dois).
 Uint8List montarCupom(PedidoLocal pedido, String senha,
     {String loja = 'GoGeM', bool provisoria = false}) {
   final b = _cabecalho(pedido, loja);
@@ -47,7 +52,18 @@ Uint8List montarCupom(PedidoLocal pedido, String senha,
     ..linha()
     ..texto(provisoria ? 'SENHA PROVISÓRIA' : 'SENHA', centro: true)
     ..texto(senha, negrito: true, tamanho: 3, centro: true);
-  if (provisoria) {
+  if (provisoria && pedido.forma == FormaPagamento.dinheiro) {
+    final nome = pedido.cliente?.trim() ?? '';
+    b
+      ..tarja('SEM CONEXÃO', tamanho: 3)
+      ..tarja('O CAIXA PRECISA', tamanho: 2)
+      ..tarja('LANÇAR ESTE PEDIDO', tamanho: 2);
+    if (nome.isNotEmpty) b.paragrafo('nome: $nome');
+    b
+      ..paragrafo('Caixa: procure este pedido em Retirada. Se não estiver lá, lance os itens acima.')
+      ..paragrafo('Se ele aparecer na tela depois, cancele o que apareceu: é este mesmo.')
+      ..linha();
+  } else if (provisoria) {
     b
       ..tarja('MOSTRE ESTE PAPEL', tamanho: 2)
       ..tarja('NO BALCÃO', tamanho: 2);
