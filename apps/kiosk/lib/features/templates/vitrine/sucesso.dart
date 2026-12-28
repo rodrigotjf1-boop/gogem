@@ -55,7 +55,7 @@ class VitrineSucessoView extends StatelessWidget {
                             textAlign: TextAlign.center,
                             style: context.vKicker(26)),
                         SizedBox(height: context.dz(18)),
-                        Text(p.dinheiro ? 'Pedido enviado!' : 'Pedido confirmado!',
+                        Text(p.titulo,
                             textAlign: TextAlign.center, style: context.vDisplay(88, altura: 1)),
                         SizedBox(height: context.dz(30)),
                         _Senha(p: p),

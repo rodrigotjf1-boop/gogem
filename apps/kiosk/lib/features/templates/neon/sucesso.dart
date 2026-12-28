@@ -53,7 +53,7 @@ class NeonSucessoView extends StatelessWidget {
                         ),
                         SizedBox(height: context.dz(14)),
                         Text(
-                          _t.caixa(p.dinheiro ? 'Pedido enviado!' : 'Pedido confirmado!'),
+                          _t.caixa(p.titulo),
                           key: const ValueKey('sucesso-titulo'),
                           textAlign: TextAlign.center,
                           style: neonDisplay(context.dz(88), altura: 1.02, espaco: -.03),

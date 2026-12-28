@@ -13,6 +13,10 @@ const textoPagueNoCaixa = 'PAGUE NO CAIXA PARA SER PRODUZIDO';
 const textoSenhaProvisoria =
     'senha provisória — o painel não chama este número: mostre no balcão';
 
+/// O título da tela final do pedido em dinheiro que a loja não respondeu: ele ainda não chegou ao
+/// caixa, e "Pedido enviado!" mandaria o cliente esperar por quem não sabe dele.
+const textoVaAoCaixa = 'Agora, vá ao caixa';
+
 /// A senha "conta" de 000 até o valor em ~1 s. Sem animação — ou senha que não é número
 /// (ex.: com letra de série) — mostra direto.
 class ContagemSenha extends StatefulWidget {

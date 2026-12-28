@@ -66,7 +66,7 @@ class DinerSucesso extends ConsumerWidget {
                     SizedBox(height: context.dz(18)),
                     FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Text(p.dinheiro ? 'Pedido enviado!' : 'Pedido confirmado!',
+                      child: Text(p.titulo,
                           style: _t.display(context.dz(88), altura: 1.05)),
                     ),
                     SizedBox(height: context.dz(24)),

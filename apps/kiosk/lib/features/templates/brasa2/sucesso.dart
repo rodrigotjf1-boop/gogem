@@ -47,7 +47,7 @@ class Brasa2Sucesso extends StatelessWidget {
                 ),
                 Brasa2Kicker(p.dinheiro ? 'Dirija-se ao caixa para pagar' : 'Pagamento aprovado', espacoEm: .12),
                 SizedBox(height: context.dz(18)),
-                Text(p.dinheiro ? 'Pedido enviado!' : 'Pedido confirmado!',
+                Text(p.titulo,
                     key: const ValueKey('sucesso-titulo'),
                     textAlign: TextAlign.center,
                     style: brasaTitulo(context, 88)),

@@ -84,17 +84,52 @@ void main() {
     expect(_tarjas(papel), ['MOSTRE ESTE PAPEL', 'NO BALCÃO']);
     _cabeNoPapel(papel);
 
-    // Em dinheiro, as duas orientações saem: pagar no caixa e mostrar o papel.
-    final dinheiro =
-        lerPapel(montarCupom(pedido(FormaPagamento.dinheiro), '007', provisoria: true));
-    expect(_tarjas(dinheiro),
-        ['PAGUE NO CAIXA', 'PARA SER PRODUZIDO', 'MOSTRE ESTE PAPEL', 'NO BALCÃO']);
-    _cabeNoPapel(dinheiro);
-
     // Com a senha da loja, nada disso.
     final normal = lerPapel(montarCupom(pedido(FormaPagamento.pix), 'T-7'));
     expect(normal.map((l) => l.texto), contains('SENHA'));
     expect(normal.map((l) => l.texto), isNot(contains('SENHA PROVISÓRIA')));
+  });
+
+  test('dinheiro sem conexão: o papel manda o caixa lançar o pedido, com os itens e o nome', () {
+    final menu = MenuSnapshot.fromPublicadoJson(publicadoFixture);
+    final bacon = menu.produtos.first.grupos.single.opcoes.single;
+    PedidoLocal pedido({String? cliente}) => PedidoLocal(itens: [
+          ItemCarrinho(
+              produto: menu.produtos.first, selecoes: {'g1': [bacon]}, quantidade: 2)
+        ], forma: FormaPagamento.dinheiro, cliente: cliente);
+
+    final papel = lerPapel(montarCupom(pedido(cliente: 'Maria'), '007', provisoria: true));
+    _cabeNoPapel(papel);
+    expect(_tarjas(papel), [
+      'PAGUE NO CAIXA',
+      'PARA SER PRODUZIDO',
+      'SEM CONEXÃO',
+      'O CAIXA PRECISA',
+      'LANÇAR ESTE PEDIDO',
+    ]);
+    // Cada tarja INTEIRA na linha dela, de um lado ao outro.
+    expect([for (final l in papel) if (l.inverso) l.tamanho], [3, 2, 3, 2, 2]);
+    expect([for (final l in papel) if (l.inverso) l.colunas], everyElement(42));
+
+    final texto = papel.map((l) => l.texto).join(' ').replaceAll(RegExp(r'\s+'), ' ');
+    expect(texto, contains('2x Mister Burguer'));
+    expect(texto, contains('+ Bacon'));
+    expect(texto, contains('nome: Maria'));
+    expect(texto, contains('procure este pedido em Retirada. Se não estiver lá, lance os itens acima.'));
+    // A fila entrega o pedido quando a conexão voltar: sem este aviso, são dois.
+    expect(texto, contains('Se ele aparecer na tela depois, cancele o que apareceu'));
+    expect(texto, isNot(contains('?')), reason: 'letra que a impressora não tem');
+    // Os itens vêm antes de quem manda lançar "os itens acima".
+    expect(papel.indexWhere((l) => l.texto.contains('2x Mister')),
+        lessThan(papel.indexWhere((l) => l.texto.contains('SEM CONEX'))));
+
+    // Sem nome digitado, a linha dele não sai vazia.
+    final semNome = lerPapel(montarCupom(pedido(cliente: ' '), '007', provisoria: true));
+    expect(semNome.map((l) => l.texto), isNot(contains(startsWith('nome:'))));
+
+    // Com a senha da loja o pedido está no caixa: nada a lançar.
+    final chegou = lerPapel(montarCupom(pedido(cliente: 'Maria'), 'T-7'));
+    expect(_tarjas(chegou), ['PAGUE NO CAIXA', 'PARA SER PRODUZIDO']);
   });
 
   test('pagou e ficou sem o pedido: o papel mostra o valor, o destino do dinheiro e o número', () {

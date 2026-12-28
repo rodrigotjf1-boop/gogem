@@ -604,6 +604,27 @@ void main() {
       await cena.sair(tester);
     });
 
+    testWidgets('em dinheiro o pedido só existe no papel: ele manda o caixa lançar, e a tela manda ao caixa',
+        (tester) async {
+      final cena = _Cena()..vender = () async => throw http.ClientException('sem rede');
+      await cena.abrir(tester);
+      await cena.tocar(tester, 'forma-dinheiro', 10);
+      await tester.pump(const Duration(seconds: 3)); // a pausa até a repetição
+      await _bombear(tester, 20);
+
+      expect([for (final l in cena.linhas) if (l.inverso) l.texto.trim()], [
+        'PAGUE NO CAIXA',
+        'PARA SER PRODUZIDO',
+        'SEM CONEXÃO',
+        'O CAIXA PRECISA',
+        'LANÇAR ESTE PEDIDO',
+      ]);
+      expect(find.text('AGORA, VÁ AO CAIXA'), findsOneWidget);
+      expect(find.text('PEDIDO CONFIRMADO!'), findsNothing);
+      expect(await cena.repo.pendentes(), 1); // a fila ainda o entrega: o papel avisa disso
+      await cena.sair(tester);
+    });
+
     testWidgets('no aparelho da revisão da Play não há balcão: sem o aviso', (tester) async {
       final cena = await venderSemResposta(tester, demonstracao: true);
       expect(find.byKey(const ValueKey('aviso-senha-provisoria')), findsNothing);

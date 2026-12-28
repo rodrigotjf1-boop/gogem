@@ -53,7 +53,7 @@ class EstudioSucesso extends StatelessWidget {
                 SizedBox(height: 24 * k),
                 Kicker(dinheiro ? 'Dirija-se ao caixa para pagar' : 'Pagamento aprovado'),
                 SizedBox(height: 18 * k),
-                TituloTela(dinheiro ? 'Pedido enviado!' : 'Pedido confirmado!', centro: true, tamanho: 88),
+                TituloTela(p.titulo, centro: true, tamanho: 88),
                 SizedBox(height: 28 * k),
                 _Senha(p: p),
                 if (p.provisoria) ...[

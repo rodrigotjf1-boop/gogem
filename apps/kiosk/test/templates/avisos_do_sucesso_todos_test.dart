@@ -74,6 +74,10 @@ void main() {
           expect(_aviso(qual), findsOneWidget, reason: qual);
         }
         expect(find.text(textoPagueNoCaixa), findsOneWidget);
+        // O pedido ainda não chegou ao caixa: nada diz que ele foi enviado ou confirmado.
+        expect(find.textContaining(RegExp(textoVaAoCaixa, caseSensitive: false)), findsOneWidget);
+        expect(find.textContaining(RegExp('pedido (enviado|confirmado)', caseSensitive: false)),
+            findsNothing);
         // Com a senha provisória, nada na tela manda esperar o painel chamar.
         expect(find.textContaining(RegExp('vamos chamar', caseSensitive: false)), findsNothing);
         expect(t.takeException(), isNull);
@@ -84,6 +88,7 @@ void main() {
             tela: const ConfirmacaoScreen(senha: 'T-105', dinheiro: true));
         expect(_aviso('caixa'), findsOneWidget);
         expect(find.text(textoPagueNoCaixa), findsOneWidget);
+        expect(find.textContaining(RegExp(textoVaAoCaixa, caseSensitive: false)), findsNothing);
         for (final qual in ['provisoria', 'cupom', 'nota']) {
           expect(_aviso(qual), findsNothing, reason: qual);
         }
