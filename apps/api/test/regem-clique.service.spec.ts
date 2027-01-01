@@ -222,6 +222,33 @@ describe('RegemCliqueService — "Conectar pelo Regem"', () => {
     expect(guardado.verificadorCifrado.startsWith('v1.')).toBe(true);
   });
 
+  it('com os avisos ao Mister ligados, o pedido leva a permissão deles como mais uma, e a resposta sem ela vale', async () => {
+    vi.stubEnv('AVISOS_AO_MISTER', '1');
+    const chamadas = rede({ token: () => troca('l1') });
+    await servico.iniciar(QUEM);
+    const pedido = chamadas.find((c) =>
+      c.url.endsWith('/autorizacao/pedido'),
+    )!.corpo;
+    expect(pedido.scope).toBe(
+      'totem.catalogo.ler totem.produtos.pausar totem.vendas.lancar mister.propostas.enviar',
+    );
+    // O token da venda do totem continua só com o que é do totem.
+    const aoDmsId = chamadas.filter((c) => c.url.endsWith('/oidc/token'));
+    expect(aoDmsId).toHaveLength(1);
+    expect(aoDmsId[0].corpo).not.toContain('mister');
+
+    const r = await servico.concluir(QUEM, {
+      code: 'c'.repeat(43),
+      state: pedido.state,
+      iss: ISS,
+    });
+    expect(r).toMatchObject({
+      situacao: 'conectado',
+      clique: { conectado: true, avisosAoMister: 'sem_permissao' },
+    });
+    vi.unstubAllEnvs();
+  });
+
   it('o Regem recusa o pedido: a conta lê uma frase, nada é guardado', async () => {
     rede({
       pedido: () =>

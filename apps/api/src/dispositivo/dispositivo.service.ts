@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { randomBytes, randomInt } from 'node:crypto';
 import { Prisma, type Dispositivo } from '@prisma/client';
+import { avisosAoMisterLigados } from '../integracoes/regem/avisos-ao-mister.regras';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantContext } from '../tenant/tenant-context';
 import { resumoDoTokenDoDispositivo } from '../auth/token-do-dispositivo';
@@ -320,6 +321,8 @@ export class DispositivoService {
           pareado: true,
           codigoPareamento: null,
           codigoExpiraEm: null,
+          // O sinal de antes é do pareamento velho: o totem só pode "parar" depois de falar neste.
+          ...(avisosAoMisterLigados() ? { ultimoHeartbeat: null } : {}),
         },
       });
 

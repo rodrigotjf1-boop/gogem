@@ -177,11 +177,13 @@ export function corpoDoPedido(d: {
   contaNome: string;
   contaCnpj: string | null;
   contaEmail: string;
+  /** O que o presidente pode deixar desligado: a resposta sem elas vale do mesmo jeito. */
+  opcionais?: readonly string[];
 }): Record<string, string> {
   return {
     response_type: 'code',
     redirect_uri: d.volta,
-    scope: PERMISSOES_DO_TOTEM.join(' '),
+    scope: [...PERMISSOES_DO_TOTEM, ...(d.opcionais ?? [])].join(' '),
     state: d.estado,
     code_challenge: d.desafio,
     code_challenge_method: 'S256',
