@@ -9,6 +9,15 @@ import {
   type SituacaoClique,
 } from '@/lib/integracoes';
 
+const AVISOS_AO_MISTER: Record<
+  NonNullable<SituacaoClique['avisosAoMister']>,
+  string
+> = {
+  ligados: 'ligados',
+  sem_permissao: 'desligados (a loja não deu a permissão)',
+  parados: 'parados: ligue de novo',
+};
+
 /**
  * "Conectar pelo Regem" (Hub DMS F6, protótipo `clique-gogem.html` do hub): o presidente da
  * empresa autoriza no próprio Regem, escolhendo as lojas do totem, e ninguém copia token. O
@@ -83,6 +92,12 @@ export function ConectarPeloRegem({
         <p className="text-xs text-muted-foreground">
           Você não copia nenhum token: o presidente da empresa autoriza no
           próprio Regem, escolhendo a loja do totem.
+        </p>
+      )}
+
+      {clique.conectado && clique.avisosAoMister && (
+        <p className="text-xs text-muted-foreground">
+          Avisos ao Mister: {AVISOS_AO_MISTER[clique.avisosAoMister]}
         </p>
       )}
 

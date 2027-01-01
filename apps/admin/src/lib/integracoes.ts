@@ -63,6 +63,8 @@ export interface SituacaoClique {
   emUso: { id: string; nome: string } | null;
   lojas: { id: string; nome: string }[];
   conectadoEm: string | null;
+  /** Os avisos de totem parado ao Mister, do Regem. Só vem com eles ligados no servidor. */
+  avisosAoMister?: 'ligados' | 'sem_permissao' | 'parados';
 }
 
 export type VoltaDoRegem =
