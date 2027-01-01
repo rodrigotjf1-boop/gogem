@@ -54,7 +54,7 @@ pergunta ao dono é o Regem. Nasce **desligado** (`AVISOS_AO_MISTER=1` na API) e
 | Item | Valor |
 |---|---|
 | **Permissão** | Com a chave ligada, o pedido de conexão leva também `mister.propostas.enviar`, opcional. Quem já conectou conecta de novo e liga a permissão no Regem. Sem ela na resposta, nada sai. |
-| **Mandar** | `POST {base}/integracao/mister/propostas`, com mais de 10 min sem sinal e de hora em hora enquanto durar: a mesma `chave` (`gogem/totem/<id>`), o mesmo `desde` (o último sinal) e `lido_em` novo. O token do DMS ID é à parte, só com essa permissão. A assinatura (§9) usa o segredo da própria ligação. |
+| **Mandar** | `POST {base}/integracao/mister/propostas`, com mais de 10 min sem sinal e de hora em hora enquanto durar: a mesma `chave` (`gogem/totem/<loja do Regem>/<id>`), o mesmo `desde` (o último sinal) e `lido_em` novo. O token do DMS ID é à parte, só com essa permissão. A assinatura (§9) usa o segredo da própria ligação. |
 | **Encerrar** | `POST …/propostas/encerrar`: `resolvido` quando o totem volta; `cancelado` quando ele sai da conta (desativado, excluído, guardado há mais de 7 dias, a loja em uso trocada, a integração desligada). |
 | **Não conta** | O totem nunca pareado, o que ainda não falou depois do pareamento, o de revisão da Play e o de uma loja com a própria integração do Regem. |
 | **Guardar** | A chave `mister` de `integracoes.clique`, só a rotina escreve nela: o que está aberto, a espera pedida pelo Regem e a vez da cópia da API. Um clique novo conserva só o que falta encerrar. |

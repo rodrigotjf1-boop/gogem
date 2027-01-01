@@ -325,7 +325,7 @@ describe.each(bancos)('avisos ao Mister — %s', (_nome, abrir) => {
     expect(primeiro.ligacao).toBe(LIGACAO);
     expect(primeiro.token).toBe('Bearer t1');
     expect(primeiro.corpo).toMatchObject({
-      chave: `gogem/totem/${e.totem}`,
+      chave: `gogem/totem/${LOJA}/${e.totem}`,
       empresa: EMPRESA,
       loja: LOJA,
     });
@@ -581,7 +581,11 @@ describe.each(bancos)('avisos ao Mister — %s', (_nome, abrir) => {
     await api.volta();
     await api.volta();
     expect(regem.envios()).toEqual(['aviso', 'encerrar cancelado', 'aviso']);
-    expect(regem.chegou.at(-1)!.corpo.loja).toBe(OUTRA);
+    expect(regem.chegou.at(-1)!.corpo).toMatchObject({
+      loja: OUTRA,
+      // A loja na chave: o Regem recusa a mesma chave vinda de outra loja.
+      chave: `gogem/totem/${OUTRA}/${e.totem}`,
+    });
   });
 });
 

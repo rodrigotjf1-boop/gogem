@@ -30,7 +30,7 @@ const totem = (min: number | null, o: Partial<Totem> = {}): Totem => ({
 const proposta = (nome: string) =>
   propostaDoTotemParado({
     numero: 'gog-1',
-    chave: 'gogem/totem/t3',
+    chave: `gogem/totem/${LOJA}/t3`,
     empresa: EMPRESA,
     loja: LOJA,
     nome,
@@ -127,7 +127,7 @@ describe('os passos da volta', () => {
       ...o,
     }).map((p) => ('motivo' in p ? `${p.faz} ${p.motivo}` : p.faz));
   const com = (a: Aberta) => ({
-    estado: { lojas: {}, abertas: { 'gogem/totem/t3': a } },
+    estado: { lojas: {}, abertas: { [`gogem/totem/${LOJA}/t3`]: a } },
   });
 
   it('começa, repete depois de uma hora e não antes', () => {

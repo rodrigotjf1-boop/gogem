@@ -142,7 +142,9 @@ export type Passo =
     }
   | { faz: 'esquecer'; chave: string; loja: string };
 
-export const chaveDoTotem = (id: string): string => `gogem/totem/${id}`;
+/** A loja entra na chave: o Regem recusa a mesma chave vinda de outra loja. */
+export const chaveDoTotem = (loja: string, id: string): string =>
+  `gogem/totem/${loja}/${id}`;
 
 /** Dá para falar com o Regem por esta loja agora? `nunca` = sem a ligação ou sem a permissão. */
 export type ComoFalar = 'sim' | 'espere' | 'nunca';
@@ -174,7 +176,10 @@ export function passosDaVolta(d: {
   ouvindoDesde: Date;
 }): Passo[] {
   const { estado, loja, falar, agora } = d;
-  const totens = new Map(d.totens.map((t) => [chaveDoTotem(t.id), t]));
+  // Sem loja em uso não há chave: o que está aberto só se encerra.
+  const totens = new Map(
+    loja === null ? [] : d.totens.map((t) => [chaveDoTotem(loja, t.id), t]),
+  );
   const passos: Passo[] = [];
 
   for (const [chave, a] of Object.entries(estado.abertas)) {
@@ -205,8 +210,7 @@ export function passosDaVolta(d: {
     if (situacaoDoTotem(t, agora) !== 'parado' || !t.ultimoSinal) continue;
     const desde = t.ultimoSinal.toISOString();
     const a = estado.abertas[chave];
-    // Aberta em outra loja: encerra lá nesta volta; a próxima abre aqui.
-    if (a && a.loja !== loja) continue;
+
     if (a?.desde === desde) {
       const passou = a.enviadaEm
         ? agora.getTime() - Date.parse(a.enviadaEm)
