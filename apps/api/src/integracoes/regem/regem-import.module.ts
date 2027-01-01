@@ -9,6 +9,8 @@ import { RegemInboundController } from './regem-inbound.controller';
 import { RegemInboundService } from './regem-inbound.service';
 import { RegemAvisosService } from './regem-avisos.service';
 import { RegemSyncPoller } from './regem-sync.poller';
+import { AvisosAoMisterPoller } from './avisos-ao-mister.poller';
+import { AvisosAoMisterService } from './avisos-ao-mister.service';
 
 /**
  * Módulo da integração Regem (fatia 3): serviço de import + controller
@@ -24,6 +26,8 @@ import { RegemSyncPoller } from './regem-sync.poller';
     RegemInboundService,
     RegemAvisosService,
     RegemSyncPoller,
+    AvisosAoMisterService,
+    AvisosAoMisterPoller,
   ],
   exports: [RegemImportService, RegemInboundService, RegemAvisosService],
 })

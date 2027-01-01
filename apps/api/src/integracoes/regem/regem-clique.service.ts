@@ -14,6 +14,11 @@ import {
 } from '../../integracao/segredos';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  avisosAoMisterLigados,
+  PERMISSAO_DO_MISTER,
+  type SituacaoDosAvisosAoMister,
+} from './avisos-ao-mister.regras';
+import {
   lerClique,
   resumoDoClique,
   selarLigacao,
@@ -52,6 +57,8 @@ export interface SituacaoDoClique {
   emUso: { id: string; nome: string } | null;
   lojas: { id: string; nome: string }[];
   conectadoEm: string | null;
+  /** Só com os avisos ao Mister ligados no servidor. */
+  avisosAoMister?: SituacaoDosAvisosAoMister;
 }
 
 const COMECE_DE_NOVO = 'Comece de novo pelo botão "Conectar pelo Regem".';
@@ -190,6 +197,7 @@ export class RegemCliqueService {
         contaNome: tenant?.nome ?? '',
         contaCnpj: null,
         contaEmail: quem.email,
+        opcionais: avisosAoMisterLigados() ? [PERMISSAO_DO_MISTER] : [],
       }),
     );
     const numero = (r.corpo as { request_uri?: unknown } | null)?.request_uri;
@@ -380,18 +388,46 @@ export class RegemCliqueService {
       });
     }
     const config = (atual.config ?? {}) as Record<string, unknown>;
-    return this.prisma.integracao.update({
-      where: { id: atual.id },
-      data: {
-        clique: json,
-        ativo: true,
-        ultimoTeste: Prisma.DbNull,
-        avisos: Prisma.DbNull,
-        ...(typeof config.apiBase === 'string' && config.apiBase.trim()
-          ? {}
-          : { config: { ...config, apiBase: base } as Prisma.InputJsonValue }),
-      },
+    return this.gravarClique(atual, clique, 'os abertos', {
+      ativo: true,
+      ultimoTeste: Prisma.DbNull,
+      avisos: Prisma.DbNull,
+      ...(typeof config.apiBase === 'string' && config.apiBase.trim()
+        ? {}
+        : { config: { ...config, apiBase: base } as Prisma.InputJsonValue }),
     });
+  }
+
+  /**
+   * Grava o clique e o que muda com ele. A chave `mister` da coluna é da rotina dos avisos ao
+   * Mister, que pode estar escrevendo agora: quem junta as duas é o banco, nunca a cópia lida antes.
+   * O clique novo conserva só o que ainda falta encerrar no Regem; o que estava parado volta a andar.
+   */
+  private async gravarClique(
+    linha: { id: string; tenantId: string },
+    clique: CliqueGuardado,
+    conserva: 'tudo' | 'os abertos',
+    resto: Prisma.IntegracaoUncheckedUpdateInput,
+  ) {
+    const where = { id: linha.id };
+    if (!avisosAoMisterLigados()) {
+      return this.prisma.integracao.update({
+        where,
+        data: { clique: clique as unknown as Prisma.InputJsonValue, ...resto },
+      });
+    }
+    const [, nova] = await this.prisma.$transaction([
+      this.prisma.$executeRaw`
+        update "integracoes"
+           set "clique" = ${JSON.stringify(clique)}::jsonb || case
+                 when "clique"->'mister' is null then '{}'::jsonb
+                 when ${conserva === 'tudo'}::boolean then jsonb_build_object('mister', "clique"->'mister')
+                 else jsonb_build_object('mister', jsonb_build_object('abertas', coalesce("clique"->'mister'->'abertas', '{}'::jsonb)))
+               end
+         where "id" = ${linha.id} and "tenantId" = ${linha.tenantId}`,
+      this.prisma.integracao.update({ where, data: resto }),
+    ]);
+    return nova;
   }
 
   // ───────────────────────────── a loja em uso ─────────────────────────────
@@ -411,10 +447,9 @@ export class RegemCliqueService {
         'Essa loja do Regem não está ligada a esta empresa.',
       );
     }
-    const novo = { ...c, emUso: id } as unknown as Prisma.InputJsonValue;
-    const linha = await this.prisma.integracao.update({
-      where: { id: atual.id },
-      data: { clique: novo, ultimoTeste: Prisma.DbNull, avisos: Prisma.DbNull },
+    const linha = await this.gravarClique(atual, { ...c, emUso: id }, 'tudo', {
+      ultimoTeste: Prisma.DbNull,
+      avisos: Prisma.DbNull,
     });
     // O aviso é preso à ligação: a loja nova registra o dela.
     const cfg = await this.resolver.resolve({ ignoreActive: true });

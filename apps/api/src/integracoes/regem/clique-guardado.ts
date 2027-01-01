@@ -6,13 +6,21 @@ import {
   SegredoIlegivelException,
   type DonoDoSegredo,
 } from '../../integracao/segredos';
+import {
+  avisosAoMisterLigados,
+  lerEstadoDoMister,
+  PERMISSAO_DO_MISTER,
+  situacaoDosAvisosAoMister,
+  type SituacaoDosAvisosAoMister,
+} from './avisos-ao-mister.regras';
 
 /**
  * A CONEXÃO PELO CLIQUE guardada na integração Regem (coluna `integracoes.clique`, migration
  * `20261115000000_regem_clique`): a ligação de cada loja que o presidente marcou, CIFRADA (o
  * contexto da cifra leva a empresa e a loja do Regem), e a loja em uso. É da distribuição, como os
  * avisos: não vai ao painel nem entra na `config` que o lojista edita. NULL = sem clique (vale o
- * token colado de antes).
+ * token colado de antes). A chave `mister` da mesma coluna é da rotina dos avisos ao Mister
+ * (`avisos-ao-mister.service.ts`): `lerClique` não a devolve, e quem muda o clique a conserva.
  */
 export type LojaGuardada = {
   lojaId: string;
@@ -81,8 +89,17 @@ export function ligacaoEmUso(
   chave: Buffer | null,
 ): { base: string; ligacao: string; lojaId: string; nome: string } | null {
   const c = lerClique(linha.clique);
-  if (!c) return null;
-  const loja = c.lojas.find((l) => l.lojaId === c.emUso);
+  return c && ligacaoDaLoja(linha, c, c.emUso, chave);
+}
+
+/** A ligação de UMA das lojas guardadas, aberta. Sem a loja entre elas = `null`. */
+export function ligacaoDaLoja(
+  linha: DonoDoSegredo,
+  c: CliqueGuardado,
+  lojaId: string,
+  chave: Buffer | null,
+): { base: string; ligacao: string; lojaId: string; nome: string } | null {
+  const loja = c.lojas.find((l) => l.lojaId === lojaId);
   if (!loja) return null;
   const claro = chave
     ? decifrar(loja.ligacao, chave, contexto(linha, loja.lojaId))
@@ -99,12 +116,19 @@ export function ligacaoEmUso(
   return { base: c.base, ligacao: claro, lojaId: loja.lojaId, nome: loja.nome };
 }
 
+/** O presidente deixou o GoGeM mandar avisos ao Mister por esta loja? */
+export const podeAvisarOMister = (loja: LojaGuardada | undefined): boolean =>
+  Array.isArray(loja?.permissoes) &&
+  loja.permissoes.includes(PERMISSAO_DO_MISTER);
+
 /** O resumo para o painel: nunca a ligação, só as lojas e a em uso. */
 export function resumoDoClique(bruto: unknown): {
   conectado: boolean;
   emUso: { id: string; nome: string } | null;
   lojas: { id: string; nome: string }[];
   conectadoEm: string | null;
+  /** Só com os avisos ao Mister ligados no servidor. */
+  avisosAoMister?: SituacaoDosAvisosAoMister;
 } {
   const c = lerClique(bruto);
   if (!c)
@@ -115,5 +139,13 @@ export function resumoDoClique(bruto: unknown): {
     emUso: uso ? { id: uso.lojaId, nome: uso.nome } : null,
     lojas: c.lojas.map((l) => ({ id: l.lojaId, nome: l.nome })),
     conectadoEm: c.conectadoEm || null,
+    ...(avisosAoMisterLigados()
+      ? {
+          avisosAoMister: situacaoDosAvisosAoMister(
+            podeAvisarOMister(uso ?? undefined),
+            lerEstadoDoMister(bruto).lojas[c.emUso],
+          ),
+        }
+      : {}),
   };
 }

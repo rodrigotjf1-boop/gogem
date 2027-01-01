@@ -69,6 +69,24 @@ beforeEach(() => {
 });
 
 describe('Integrações — "Conectar pelo Regem" no cartão', () => {
+  it.each([
+    ['ligados', 'Avisos ao Mister: ligados'],
+    [
+      'sem_permissao',
+      'Avisos ao Mister: desligados (a loja não deu a permissão)',
+    ],
+    ['parados', 'Avisos ao Mister: parados: ligue de novo'],
+  ])('os avisos ao Mister (%s) numa linha', async (avisosAoMister, linha) => {
+    montar({ ...DUAS_LOJAS, avisosAoMister });
+    expect(await screen.findByText(linha)).toBeInTheDocument();
+  });
+
+  it('sem os avisos ao Mister no servidor, a linha não aparece', async () => {
+    montar(DUAS_LOJAS);
+    await screen.findByText(/Conectado pelo Regem:/);
+    expect(screen.queryByText(/Avisos ao Mister/)).not.toBeInTheDocument();
+  });
+
   it('não conectado: o botão pede a página ao servidor e vai para o Regem', async () => {
     let chamou = 0;
     server.use(

@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 
+import { PERMISSAO_DO_MISTER } from './avisos-ao-mister.regras';
 import { lerConfigDoClique, PERMISSOES_DO_TOTEM } from './regem-clique.regras';
 
 const logger = new Logger('DmsIdDoGogem');
@@ -52,6 +53,8 @@ export class ClienteDmsId {
       aplicativo: string;
       segredo: string;
       recurso: string;
+      /** O que o token pode no Regem. Sem dizer, as permissões do totem. */
+      permissoes?: readonly string[];
       buscar?: typeof fetch;
       relogio?: () => number;
     },
@@ -127,7 +130,7 @@ export class ClienteDmsId {
         body: new URLSearchParams({
           grant_type: 'client_credentials',
           resource: this.o.recurso,
-          scope: PERMISSOES_DO_TOTEM.join(' '),
+          scope: (this.o.permissoes ?? PERMISSOES_DO_TOTEM).join(' '),
         }).toString(),
         signal: AbortSignal.timeout(PRAZO_MS),
       });
@@ -163,7 +166,9 @@ export class ClienteDmsId {
   }
 }
 
-let lido: { chave: string; cliente: ClienteDmsId | null } | null = null;
+type Montado = { chave: string; cliente: ClienteDmsId | null };
+let lido: Montado | null = null;
+let lidoDoMister: Montado | null = null;
 
 /**
  * O cliente do DMS ID desta API, montado da configuração do clique (relido só quando o ambiente
@@ -172,6 +177,26 @@ let lido: { chave: string; cliente: ClienteDmsId | null } | null = null;
 export function clienteDmsIdDoGogem(
   env: Record<string, string | undefined> = process.env,
 ): ClienteDmsId | null {
+  lido = montar(env, lido);
+  return lido.cliente;
+}
+
+/**
+ * O token dos avisos ao Mister, à parte: ele só leva a permissão deles. Num token só, o DMS ID que
+ * ainda não conhece essa permissão recusaria também o da venda do totem.
+ */
+export function clienteDmsIdDoMister(
+  env: Record<string, string | undefined> = process.env,
+): ClienteDmsId | null {
+  lidoDoMister = montar(env, lidoDoMister, [PERMISSAO_DO_MISTER]);
+  return lidoDoMister.cliente;
+}
+
+function montar(
+  env: Record<string, string | undefined>,
+  antes: Montado | null,
+  permissoes?: readonly string[],
+): Montado {
   const chave = [
     env.GOGEM_REGEM_CLIQUE,
     env.GOGEM_REGEM_API_URL,
@@ -181,27 +206,27 @@ export function clienteDmsIdDoGogem(
     env.DMS_ID_APLICATIVO,
     env.DMS_ID_SEGREDO,
   ].join('\n');
-  if (lido?.chave !== chave) {
-    const c = lerConfigDoClique(env);
-    if (!c.ligado && c.motivo) {
-      logger.error(`"Conectar pelo Regem" desligado: ${c.motivo}`);
-    }
-    lido = {
-      chave,
-      cliente: c.ligado
-        ? new ClienteDmsId({
-            emissor: c.emissorDmsId,
-            aplicativo: c.aplicativo,
-            segredo: c.segredo,
-            recurso: c.recurso,
-          })
-        : null,
-    };
+  if (antes?.chave === chave) return antes;
+  const c = lerConfigDoClique(env);
+  if (!c.ligado && c.motivo) {
+    logger.error(`"Conectar pelo Regem" desligado: ${c.motivo}`);
   }
-  return lido.cliente;
+  return {
+    chave,
+    cliente: c.ligado
+      ? new ClienteDmsId({
+          emissor: c.emissorDmsId,
+          aplicativo: c.aplicativo,
+          segredo: c.segredo,
+          recurso: c.recurso,
+          permissoes,
+        })
+      : null,
+  };
 }
 
 /** Só para os testes: esquece o cliente montado (o próximo relê o ambiente). */
 export function esquecerClienteDmsId(): void {
   lido = null;
+  lidoDoMister = null;
 }

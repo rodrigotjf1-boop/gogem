@@ -46,6 +46,21 @@ token colado (§1.0), que continua valendo até o fim da F6.
 | **Código** | `apps/api/src/integracoes/regem/regem-clique.regras.ts` (config, PAR, volta), `regem-clique.service.ts`, `dms-id.cliente.ts`, `clique-guardado.ts`, `chamada-regem.ts`; painel: `components/integracoes/conectar-pelo-regem.tsx`, `routes/integracoes-regem-volta.tsx`. |
 | **Provas** | `apps/api/test/regem-clique.spec.ts` (config, pedido, volta, lojas da troca), `test/regem-clique.service.spec.ts` (o fluxo com o Regem e o DMS ID falsos: iniciar, concluir, `iss` errado, pedido de outra pessoa, recusa do presidente, troca torta, token colado antes, troca de loja) e `apps/admin/test/integracoes-clique.test.tsx` (o cartão, a lista, a volta, a sessão vencida). |
 
+### 1.00b Avisos ao Mister — o totem parado (Padrão DMS §15.6)
+
+O GoGeM conta ao Regem, só em fatos, que um totem parou de dar sinal; quem escreve a frase, escolhe a hora e
+pergunta ao dono é o Regem. Nasce **desligado** (`AVISOS_AO_MISTER=1` na API) e depende do "Conectar pelo Regem".
+
+| Item | Valor |
+|---|---|
+| **Permissão** | Com a chave ligada, o pedido de conexão leva também `mister.propostas.enviar`, opcional. Quem já conectou conecta de novo e liga a permissão no Regem. Sem ela na resposta, nada sai. |
+| **Mandar** | `POST {base}/integracao/mister/propostas`, com mais de 10 min sem sinal e de hora em hora enquanto durar: a mesma `chave` (`gogem/totem/<loja do Regem>/<id>`), o mesmo `desde` (o último sinal) e `lido_em` novo. O token do DMS ID é à parte, só com essa permissão. A assinatura (§9) usa o segredo da própria ligação. |
+| **Encerrar** | `POST …/propostas/encerrar`: `resolvido` quando o totem volta; `cancelado` quando ele sai da conta (desativado, excluído, guardado há mais de 7 dias, a loja em uso trocada, a integração desligada). |
+| **Não conta** | O totem nunca pareado, o que ainda não falou depois do pareamento, o de revisão da Play e o de uma loja com a própria integração do Regem. |
+| **Guardar** | A chave `mister` de `integracoes.clique`, só a rotina escreve nela: o que está aberto, a espera pedida pelo Regem e a vez da cópia da API. Um clique novo conserva só o que falta encerrar. |
+| **Respostas** | 401 do token: outro token, uma vez. Ligação inválida ou suspensa e permissão retirada: para até um clique novo, e o cartão diz. 404 sem o nome do problema: no dia seguinte. 429 e 503: o `Retry-After`. 400 e 422: o mesmo corpo não vai de novo. Sem resposta: a volta seguinte repete. |
+| **Código e provas** | `avisos-ao-mister.regras.ts`, `.service.ts` e `.poller.ts` (a cada 2 min); `test/avisos-ao-mister.spec.ts` e `test/avisos-ao-mister.service.spec.ts` (este também num Postgres real, com `MISTER_PG_URL`). |
+
 ### 1.0 Token de integração da loja — `Authorization: Bearer rgm_it_…` (GoGeM, fase 3 da credencial própria, 20/10/2026)
 
 O caminho NOVO, e o que um produto de fora do grupo DMS usaria: a **API de integração** do Regem

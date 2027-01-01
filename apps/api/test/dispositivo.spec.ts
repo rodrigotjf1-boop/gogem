@@ -274,6 +274,13 @@ describe('DispositivoService.parear', () => {
     prisma.dispositivo.updateMany.mockResolvedValue({ count: 1 });
 
     const res = await service.parear('123456');
+    const gravou = () => prisma.dispositivo.updateMany.mock.lastCall![0].data;
+    expect(gravou()).not.toHaveProperty('ultimoHeartbeat');
+    // Com os avisos ao Mister ligados, o sinal do pareamento velho sai: ele não é parada do novo.
+    vi.stubEnv('AVISOS_AO_MISTER', '1');
+    await service.parear('123456');
+    vi.unstubAllEnvs();
+    expect(gravou()).toHaveProperty('ultimoHeartbeat', null);
 
     expect(res.nome).toBe('Totem entrada');
     expect(res.token).toMatch(/^[0-9a-f]{64}$/);
