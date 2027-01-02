@@ -9,6 +9,12 @@ import type { RegemCatalogClient } from '../src/integracoes/regem/regem-catalog.
 import type { ConfigService } from '@nestjs/config';
 import type { CatalogoPublicacaoService } from '../src/catalogo/catalogo-publicacao.service';
 
+// Aqui se provam os VALORES do ciclo; o espelho das etapas tem o teste dele (regem-espelho-etapas.spec.ts).
+vi.mock('../src/integracoes/regem/espelho-das-etapas', async (original) => ({
+  ...(await original<object>()),
+  espelharEtapas: vi.fn(),
+}));
+
 function makeImport() {
   const prisma = {
     produto: { findMany: vi.fn(), update: vi.fn().mockResolvedValue({}) },
