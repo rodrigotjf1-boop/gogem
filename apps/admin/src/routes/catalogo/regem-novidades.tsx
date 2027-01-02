@@ -162,7 +162,8 @@ export function RegemNovidades() {
         <div className="space-y-2">
           <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <PackageX className="size-3.5 text-destructive" aria-hidden />
-            Sumiram do Regem ({orfaos.length}) — pause para tirar do totem.
+            Sumiram do Regem ({orfaos.length}) — pause o que ainda estiver à venda no
+            totem.
           </p>
           <ul className="divide-y divide-border rounded-md border border-border">
             {orfaos.map((o) => (

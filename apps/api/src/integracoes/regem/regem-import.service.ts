@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CardapioService } from '../../cardapio/cardapio.service';
@@ -6,10 +6,28 @@ import {
   RegemCatalogClient,
   type RegemCatalogo,
   type RegemGrupo,
-  type RegemOpcao,
   type RegemProduto,
 } from './regem-catalog.client';
 import { reaisToCentavos } from './reais-to-centavos';
+import {
+  ETAPAS_DO_PRODUTO,
+  espelharEtapas,
+  parearOpcoes,
+} from './espelho-das-etapas';
+import {
+  casarNoRegem,
+  comRefDoRegem,
+  disponivelDaOpcao,
+  disponivelNoGogem,
+  idDoRegem,
+  lerRefs,
+  normalizar,
+  precoDaOpcao,
+  refDoRegem,
+  repeteNoRegem,
+  urlPublicaOuNull,
+  type ExternalRef,
+} from './regem-vinculo';
 
 /**
  * RegemImportService — capstone da integração Regem↔GoGeM (fatia 3).
@@ -30,18 +48,25 @@ import { reaisToCentavos } from './reais-to-centavos';
  * id. Grupos casam por `(produtoId, nome)`; opções, dentro do grupo, pelo
  * `regem_id`, depois pelo código PDV e só então pelo nome (ERR-040).
  *
- * Semântica v1: **aditivo/refresh** — cria o que falta e atualiza o que já
- * existe; NÃO deleta itens do GoGeM ausentes no Regem.
+ * `importar` é **aditivo/refresh** — cria o que falta e atualiza o que já existe; NÃO deleta itens do
+ * GoGeM ausentes no Regem. Quem tira o que saiu de lá é o ciclo (`sincronizarLinkados`): a etapa e a
+ * opção, pelo espelho das etapas; o produto fica fora de venda.
  */
 
-/** Uma referência de de-para PDV persistida no Json (§4). */
-interface ExternalRef {
-  sistema: string;
-  codigo_pdv: string;
-  loja?: string;
-  /** Id do produto no Regem (só no ref `regem` de produto). */
-  regem_id?: string;
-  [k: string]: unknown;
+/**
+ * O fim da fila de cada cardápio: a rotina, o aviso do Regem, a venda que pediu o cardápio novo e o
+ * "Importar catálogo" mexem nas mesmas linhas, e dois ao mesmo tempo criariam a mesma etapa duas vezes.
+ */
+const filas = new Map<string, Promise<unknown>>();
+
+function umPorVez<T>(cardapioId: string, fazer: () => Promise<T>): Promise<T> {
+  const vez = (filas.get(cardapioId) ?? Promise.resolve()).then(fazer, fazer);
+  const fim = vez.catch(() => undefined);
+  filas.set(cardapioId, fim);
+  void fim.then(() => {
+    if (filas.get(cardapioId) === fim) filas.delete(cardapioId);
+  });
+  return vez;
 }
 
 /** Vínculo de um produto GoGeM indexado para o import. */
@@ -82,6 +107,8 @@ export interface RegemImportResumo {
 
 @Injectable()
 export class RegemImportService {
+  private readonly logger = new Logger(RegemImportService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly client: RegemCatalogClient,
@@ -95,6 +122,10 @@ export class RegemImportService {
    */
   async importar(cardapioId?: string): Promise<RegemImportResumo> {
     const alvo = await this.cardapios.resolverAlvo(cardapioId);
+    return umPorVez(alvo, () => this.importarNoCardapio(alvo));
+  }
+
+  private async importarNoCardapio(alvo: string): Promise<RegemImportResumo> {
     const catalogo = await this.client.fetchCatalogo();
 
     const resumo: RegemImportResumo = {
@@ -145,6 +176,9 @@ export class RegemImportService {
    * mudou; devolve quantos foram alterados (o chamador republica só se
    * `alterados > 0`).
    *
+   * As etapas e as opções ficam iguais às de lá (`espelharEtapas`), e o produto que saiu do catálogo
+   * — nem o id nem o código existem mais — sai da venda: o Regem recusaria o pedido.
+   *
    * Vínculo com `regem_id` casa pelo id: se o Regem trocou o código, o ref passa
    * ao código novo (conta como alterado — o cardápio publicado leva o código com
    * que o totem vende). Vínculo antigo, sem id, casa pelo código e ganha o id
@@ -154,6 +188,12 @@ export class RegemImportService {
     cardapioId?: string,
   ): Promise<{ verificados: number; alterados: number }> {
     const alvo = await this.cardapios.resolverAlvo(cardapioId);
+    return umPorVez(alvo, () => this.sincronizarCardapio(alvo));
+  }
+
+  private async sincronizarCardapio(
+    alvo: string,
+  ): Promise<{ verificados: number; alterados: number }> {
     const catalogo = await this.client.fetchCatalogo();
 
     const segue = await this.oQueSegueORegem();
@@ -206,11 +246,15 @@ export class RegemImportService {
 
     let verificados = 0;
     let alterados = 0;
+    const sairam: string[] = [];
     for (const p of produtos) {
       const ref = refDoRegem(p.externalRefs);
       if (!ref) continue;
       const alvoRegem = casarNoRegem(ref, porId, porCodigo);
-      if (!alvoRegem) continue; // produto não veio no catálogo do Regem
+      if (!alvoRegem) {
+        if (p.disponivel && !porCodigo.has(ref.codigo)) sairam.push(p.id);
+        continue;
+      }
       verificados += 1;
 
       const patch: Record<string, unknown> = {};
@@ -259,9 +303,71 @@ export class RegemImportService {
         dispSegue,
       );
     }
+    // Nenhum dos ligados veio: é o catálogo de outra loja (ou vazio), não produto apagado.
+    if (dispSegue && verificados > 0 && sairam.length) {
+      await this.prisma.produto.updateMany({
+        where: { id: { in: sairam } },
+        data: { disponivel: false },
+      });
+      alterados += sairam.length;
+    }
     alterados += await this.sincronizarOpcoes(alvo, catalogo, segue);
     alterados += await this.sincronizarEtapas(alvo, catalogo);
+    alterados += await this.espelharEtapas(alvo, catalogo, segue);
     return { verificados, alterados };
+  }
+
+  /**
+   * As etapas de cada produto ligado ficam iguais às do Regem (ver `espelho-das-etapas.ts`). Só na
+   * loja em que o Regem manda no preço E na disponibilidade: quem decide um dos dois aqui monta as
+   * próprias etapas. Um produto que falha não segura os outros nem a publicação do que já mudou.
+   */
+  private async espelharEtapas(
+    cardapioId: string,
+    catalogo: RegemCatalogo,
+    segue: { preco: boolean; disponibilidade: boolean },
+  ): Promise<number> {
+    if (!segue.preco || !segue.disponibilidade) return 0;
+    const porId = new Map<string, RegemGrupo[]>();
+    const porCodigo = new Map<string, RegemGrupo[]>();
+    for (const rp of catalogo.produtos ?? []) {
+      if (!Array.isArray(rp.grupos)) continue;
+      const id = idDoRegem(rp);
+      if (id) porId.set(id, rp.grupos);
+      const codigo = (rp.codigo ?? '').trim();
+      if (codigo) porCodigo.set(codigo, rp.grupos);
+    }
+    if (!porId.size && !porCodigo.size) return 0;
+
+    const produtos = await this.prisma.produto.findMany({
+      where: { cardapioId },
+      select: {
+        id: true,
+        externalRefs: true,
+        complementos: ETAPAS_DO_PRODUTO,
+      },
+    });
+    let mudancas = 0;
+    for (const p of produtos) {
+      const ref = refDoRegem(p.externalRefs);
+      const grupos = ref ? casarNoRegem(ref, porId, porCodigo) : undefined;
+      if (!grupos) continue;
+      try {
+        await espelharEtapas(
+          this.prisma,
+          p.id,
+          p.complementos,
+          grupos,
+          () => (mudancas += 1),
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `As etapas do produto ${p.id} não ficaram como no Regem: ${msg}`,
+        );
+      }
+    }
+    return mudancas;
   }
 
   /**
@@ -360,7 +466,7 @@ export class RegemImportService {
    * são de 09/12/2026 (pedido do dono). O PREÇO é de 02/01/2027: o adicional que mudou de preço no
    * Regem ficava com o antigo no totem até alguém importar de novo, e todo pedido com ele era barrado
    * antes de cobrar ("o totem cobraria R$ 60,00 e a venda dá R$ 61,00"). Não cria nem apaga opção —
-   * isso é o `importar`.
+   * isso é o espelho das etapas, que vem depois.
    *
    * O par no Regem, do mais certo ao mais largo:
    *  1. o id da opção, quando ele ainda está no catálogo (NÃO é estável: o Regem refaz as opções do
@@ -883,50 +989,20 @@ export class RegemImportService {
   }
 
   /**
-   * Upsert das opções de um grupo. Cada opção do Regem casa com UMA opção do
-   * GoGeM, pela chave mais estável que houver: (1) o `regem_id` do ref (id da
-   * opção no Regem); (2) o código PDV; e só depois que todas tentaram essas duas,
-   * (3) o nome, entre as que sobraram. Nome repetido no mesmo grupo existe no
-   * Regem (duas opções de mesmo nome, códigos diferentes — ERR-040): casar só pelo nome
-   * juntava as duas, e a criada era anotada com o id falso 'novo', que virava
-   * `update` de registro inexistente (500 no "Importar catálogo").
+   * Upsert das opções de um grupo. Cada opção do Regem casa com UMA opção do GoGeM (`parearOpcoes`):
+   * nome repetido no mesmo grupo existe no Regem (duas opções de mesmo nome, códigos diferentes —
+   * ERR-040), e casar só pelo nome juntava as duas.
    */
   private async importOpcoes(
     grupoId: string,
     rg: RegemGrupo,
     resumo: RegemImportResumo,
   ): Promise<void> {
-    const existentes = (
-      await this.prisma.complementoOpcao.findMany({ where: { grupoId } })
-    ).map((o) => ({
-      id: o.id,
-      nome: normalizar(o.nome),
-      ref: refDoRegem(o.externalRefs),
-    }));
+    const existentes = await this.prisma.complementoOpcao.findMany({
+      where: { grupoId },
+    });
     const opcoes = rg.opcoes ?? [];
-
-    // Índice da opção do Regem → id da opção do GoGeM que é o par dela.
-    const par = new Map<number, string>();
-    const usadas = new Set<string>();
-    const casar = (
-      i: number,
-      achou: (o: (typeof existentes)[number]) => boolean,
-    ) => {
-      if (par.has(i)) return;
-      const o = existentes.find((e) => !usadas.has(e.id) && achou(e));
-      if (!o) return;
-      par.set(i, o.id);
-      usadas.add(o.id);
-    };
-    opcoes.forEach((ro, i) => {
-      const id = idDoRegem(ro);
-      if (id) casar(i, (e) => e.ref?.regemId === id);
-    });
-    opcoes.forEach((ro, i) => {
-      const codigo = (ro.codigoPdv ?? '').trim();
-      if (codigo) casar(i, (e) => e.ref?.codigo === codigo);
-    });
-    opcoes.forEach((ro, i) => casar(i, (e) => e.nome === normalizar(ro.nome)));
+    const pares = parearOpcoes(existentes, opcoes);
 
     for (let i = 0; i < opcoes.length; i++) {
       const ro = opcoes[i];
@@ -940,10 +1016,10 @@ export class RegemImportService {
       // segue o Regem — o Regem antigo, que não manda os campos, não muda nada.
       const imagemUrl = urlPublicaOuNull(ro.imagem);
       const disponivel = disponivelDaOpcao(ro);
-      const existente = par.get(i);
+      const existente = existentes[pares[i]];
       if (existente) {
         await this.prisma.complementoOpcao.update({
-          where: { id: existente },
+          where: { id: existente.id },
           data: {
             nome: ro.nome,
             precoCentavosDelta,
@@ -976,57 +1052,6 @@ export class RegemImportService {
   }
 }
 
-/** Canais do Regem que representam o totem/GoGeM (pausa reflete no GoGeM). */
-const CANAIS_GOGEM = ['gogem', 'totem'];
-
-/**
- * Disponibilidade do produto no GoGeM a partir do estado do Regem (Fase 4,
- * Regem→GoGeM): indisponível se inativo, fora do cardápio, esgotado (estoque)
- * ou com o canal do totem pausado. Pausar no Regem some do totem no próximo sync.
- */
-export function disponivelNoGogem(rp: RegemProduto): boolean {
-  if (rp.ativo === false) return false;
-  if (!rp.disponivelCardapio) return false;
-  if (rp.pausadoEstoque === true) return false;
-  const canais = Array.isArray(rp.canaisPausados)
-    ? rp.canaisPausados.map((c) => String(c).toLowerCase())
-    : [];
-  if (canais.some((c) => CANAIS_GOGEM.includes(c))) return false;
-  return true;
-}
-
-/**
- * Disponibilidade da opção pelo Regem: `false` quando ele a diz fora de venda,
- * `true` quando a diz à venda, `null` quando não diz (Regem anterior a 09/12/2026 —
- * quem chama não muda nada).
- */
-export function disponivelDaOpcao(ro: RegemOpcao): boolean | null {
-  return typeof ro.disponivel === 'boolean' ? ro.disponivel : null;
-}
-
-/**
- * O preço da opção pelo Regem, em centavos. Sem preço lá (`null`) é zero, como na conta da venda
- * dele; `null` aqui é "não diz" — o campo não veio, ou veio o que não é número — e nada muda: virar
- * zero venderia o adicional de graça.
- */
-export function precoDaOpcao(ro: RegemOpcao): number | null {
-  const bruto: unknown = ro.precoDelta;
-  if (bruto === undefined) return null;
-  if (bruto === null) return 0;
-  return Number.isFinite(parseFloat(String(bruto)))
-    ? reaisToCentavos(ro.precoDelta)
-    : null;
-}
-
-/**
- * A etapa deixa escolher a mesma opção mais de uma vez? `null` quando o Regem não diz a regra
- * (anterior a 27/12/2026 — quem chama não muda nada).
- */
-export function repeteNoRegem(rg: RegemGrupo): boolean | null {
-  const regra = (rg.regra ?? '').trim();
-  return regra ? regra === 'varias_com_repeticao' : null;
-}
-
 /** A opção dentro do produto: o nome da etapa e o código PDV. */
 function chaveDaEtapa(etapa: string, codigo: string): string {
   return JSON.stringify([normalizar(etapa), codigo]);
@@ -1047,81 +1072,4 @@ function oMesmoEmTodas<K extends keyof OpcaoNoRegem>(
   return primeira && resto.every((o) => o[campo] === primeira[campo])
     ? primeira[campo]
     : null;
-}
-
-/** Normaliza um nome para casamento: trim + lower-case. */
-function normalizar(nome: string): string {
-  return (nome ?? '').trim().toLowerCase();
-}
-
-/**
- * URL de imagem só se for ABSOLUTA (http/https) — o GoGeM serve a foto direto
- * dessa URL (Supabase público do Regem). Refs relativas/vazias viram null para
- * não gravar caminho quebrado.
- */
-function urlPublicaOuNull(raw: string | null | undefined): string | null {
-  const s = (raw ?? '').trim();
-  return /^https?:\/\//i.test(s) ? s : null;
-}
-
-/**
- * O vínculo regem do produto (código PDV + id no Regem, quando já gravado), ou
- * null se o produto não tem ref regem com código.
- */
-function refDoRegem(
-  raw: unknown,
-): { codigo: string; regemId: string | null } | null {
-  const ref = lerRefs(raw).find((r) => r.sistema === 'regem' && r.codigo_pdv);
-  const codigo = ref ? ref.codigo_pdv.trim() : '';
-  if (!ref || !codigo) return null;
-  const id = typeof ref.regem_id === 'string' ? ref.regem_id.trim() : '';
-  return { codigo, regemId: id || null };
-}
-
-/** Id do produto (ou da opção) no catálogo do Regem (null se o Regem não mandou). */
-function idDoRegem(rp: { id?: string | null }): string | null {
-  const id = typeof rp.id === 'string' ? rp.id.trim() : '';
-  return id || null;
-}
-
-/**
- * Acha no catálogo do Regem o par de um vínculo: pelo id quando o vínculo o tem
- * (acompanha a troca de código; id que sumiu = sem par), senão pelo código. Se o
- * catálogo veio SEM nenhum id (Regem antigo), o vínculo com id cai para o código.
- */
-function casarNoRegem<T>(
-  ref: { codigo: string; regemId: string | null },
-  porId: Map<string, T>,
-  porCodigo: Map<string, T>,
-): T | undefined {
-  if (ref.regemId && porId.size > 0) return porId.get(ref.regemId);
-  return porCodigo.get(ref.codigo);
-}
-
-/** Lê o Json de `externalRefs` como array de refs (defensivo). */
-function lerRefs(raw: unknown): ExternalRef[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (r): r is ExternalRef =>
-      !!r &&
-      typeof r === 'object' &&
-      typeof (r as Record<string, unknown>).sistema === 'string' &&
-      typeof (r as Record<string, unknown>).codigo_pdv === 'string',
-  );
-}
-
-/**
- * Garante um único ref regem com o `codigo_pdv` (e o `regem_id`, quando
- * conhecido) informados, preservando os refs de outros sistemas (não duplica;
- * não clobbera não-regem).
- */
-function comRefDoRegem(
-  existing: ExternalRef[],
-  codigoPdv: string,
-  regemId: string | null,
-): ExternalRef[] {
-  const naoRegem = existing.filter((r) => r.sistema !== 'regem');
-  const ref: ExternalRef = { sistema: 'regem', codigo_pdv: codigoPdv };
-  if (regemId) ref.regem_id = regemId;
-  return [...naoRegem, ref];
 }

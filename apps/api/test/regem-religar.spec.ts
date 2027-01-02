@@ -88,6 +88,7 @@ const gp = (
   descricao: null,
   precoCentavos,
   disponivel: true,
+  complementos: [],
   externalRefs: [
     {
       sistema: 'regem',
