@@ -60,6 +60,13 @@ interface Desejado {
   descricao: string | null;
 }
 
+/** O que o Regem diz de uma opção, para a sincronização. `null` = não diz (nada muda). */
+interface OpcaoNoRegem {
+  precoCentavosDelta: number | null;
+  imagemUrl: string | null;
+  disponivel: boolean | null;
+}
+
 /** Resumo do que o import criou/atualizou. */
 export interface RegemImportResumo {
   geradoEm: string;
@@ -252,7 +259,7 @@ export class RegemImportService {
         dispSegue,
       );
     }
-    alterados += await this.sincronizarOpcoes(alvo, catalogo, dispSegue);
+    alterados += await this.sincronizarOpcoes(alvo, catalogo, segue);
     alterados += await this.sincronizarEtapas(alvo, catalogo);
     return { verificados, alterados };
   }
@@ -349,47 +356,56 @@ export class RegemImportService {
   }
 
   /**
-   * A foto e a venda das opções JÁ importadas seguem o Regem a cada ciclo (pedido do dono,
-   * 09/12/2026: a foto do adicional aparece no totem sem precisar importar de novo; a opção
-   * pausada no Regem sai do totem). Não cria nem apaga opção — isso é o `importar`.
+   * O preço, a foto e a venda das opções JÁ importadas seguem o Regem a cada ciclo. A foto e a venda
+   * são de 09/12/2026 (pedido do dono). O PREÇO é de 02/01/2027: o adicional que mudou de preço no
+   * Regem ficava com o antigo no totem até alguém importar de novo, e todo pedido com ele era barrado
+   * antes de cobrar ("o totem cobraria R$ 60,00 e a venda dá R$ 61,00"). Não cria nem apaga opção —
+   * isso é o `importar`.
    *
-   * O par no Regem: pelo id da opção quando ele ainda está no catálogo; senão pelo código
-   * PDV. O id da opção no Regem NÃO é estável: o Regem refaz as opções do produto (ids novos)
-   * a cada mudança na etapa. O código casa só quando todas as opções do Regem com ele dizem
-   * a mesma coisa (foto e venda) — código repetido com valores diferentes não mexe em nada.
-   * A foto do Regem entra quando ele tem uma (sem ela, a do painel fica); a venda segue o
-   * Regem só com "Disponibilidade segue o Regem" ligado, e só quando o Regem a informa.
-   * Devolve quantas opções mudaram (o chamador republica para a foto chegar ao totem).
+   * O par no Regem, do mais certo ao mais largo:
+   *  1. o id da opção, quando ele ainda está no catálogo (NÃO é estável: o Regem refaz as opções do
+   *     produto, com ids novos, a cada mudança na etapa);
+   *  2. o código PDV na MESMA etapa do MESMO produto — o mesmo adicional tem preço diferente de uma
+   *     etapa para outra;
+   *  3. o código PDV no catálogo inteiro.
+   * No 2 e no 3, cada campo só muda se todas as opções achadas dizem o mesmo dele: código repetido
+   * com valores diferentes não mexe em nada.
+   *
+   * O preço segue só com "Preço segue o Regem" ligado; a venda, com "Disponibilidade segue o Regem" e
+   * quando o Regem a informa. A foto do Regem entra quando ele tem uma (sem ela, a do painel fica).
+   * Devolve quantas opções mudaram (o chamador republica para a mudança chegar ao totem).
    */
   private async sincronizarOpcoes(
     cardapioId: string,
     catalogo: RegemCatalogo,
-    dispSegue: boolean,
+    segue: { preco: boolean; disponibilidade: boolean },
   ): Promise<number> {
-    type Estado = { imagemUrl: string | null; disponivel: boolean | null };
-    const porId = new Map<string, Estado>();
-    const porCodigo = new Map<string, Estado | 'ambiguo'>();
+    type DaEtapa = Map<string, OpcaoNoRegem[]>; // "etapa|código" → opções
+    const porId = new Map<string, OpcaoNoRegem[]>();
+    const porCodigo = new Map<string, OpcaoNoRegem[]>();
+    const produtoPorId = new Map<string, DaEtapa>();
+    const produtoPorCodigo = new Map<string, DaEtapa>();
     for (const rp of catalogo.produtos ?? []) {
+      const daEtapa: DaEtapa = new Map();
       for (const rg of rp.grupos ?? []) {
         for (const ro of rg.opcoes ?? []) {
-          const estado: Estado = {
+          const estado: OpcaoNoRegem = {
+            precoCentavosDelta: precoDaOpcao(ro),
             imagemUrl: urlPublicaOuNull(ro.imagem),
             disponivel: disponivelDaOpcao(ro),
           };
           const id = idDoRegem(ro);
-          if (id) porId.set(id, estado);
+          if (id) porId.set(id, [estado]);
           const codigo = (ro.codigoPdv ?? '').trim();
           if (!codigo) continue;
-          const antes = porCodigo.get(codigo);
-          if (antes === undefined) porCodigo.set(codigo, estado);
-          else if (
-            antes !== 'ambiguo' &&
-            (antes.imagemUrl !== estado.imagemUrl ||
-              antes.disponivel !== estado.disponivel)
-          )
-            porCodigo.set(codigo, 'ambiguo');
+          acrescentar(porCodigo, codigo, estado);
+          acrescentar(daEtapa, chaveDaEtapa(rg.nome, codigo), estado);
         }
       }
+      const id = idDoRegem(rp);
+      if (id) produtoPorId.set(id, daEtapa);
+      const codigo = (rp.codigo ?? '').trim();
+      if (codigo) produtoPorCodigo.set(codigo, daEtapa);
     }
     if (!porId.size && !porCodigo.size) return 0;
 
@@ -397,29 +413,64 @@ export class RegemImportService {
       where: { grupo: { produtos: { some: { produto: { cardapioId } } } } },
       select: {
         id: true,
+        grupoId: true,
+        precoCentavosDelta: true,
         imagemUrl: true,
         disponivel: true,
         externalRefs: true,
       },
     });
+
+    // Os produtos de cada etapa: a etapa pode servir a vários.
+    const links = await this.prisma.produtoComplemento.findMany({
+      where: { produto: { cardapioId } },
+      select: {
+        produto: { select: { externalRefs: true } },
+        grupo: { select: { id: true, nome: true } },
+      },
+    });
+    const etapas = new Map<string, { nome: string; produtos: DaEtapa[] }>();
+    for (const { produto, grupo } of links) {
+      const ref = refDoRegem(produto.externalRefs);
+      const doRegem = ref
+        ? casarNoRegem(ref, produtoPorId, produtoPorCodigo)
+        : undefined;
+      if (!doRegem) continue;
+      const e = etapas.get(grupo.id) ?? { nome: grupo.nome, produtos: [] };
+      e.produtos.push(doRegem);
+      etapas.set(grupo.id, e);
+    }
+
     let alterados = 0;
     for (const o of opcoes) {
       const ref = refDoRegem(o.externalRefs);
       if (!ref) continue;
-      const peloCodigo = porCodigo.get(ref.codigo);
-      const doRegem =
+      const etapa = etapas.get(o.grupoId);
+      const naEtapa = (etapa?.produtos ?? []).flatMap(
+        (p) => p.get(chaveDaEtapa(etapa?.nome ?? '', ref.codigo)) ?? [],
+      );
+      const achadas =
         (ref.regemId ? porId.get(ref.regemId) : undefined) ??
-        (peloCodigo === 'ambiguo' ? undefined : peloCodigo);
-      if (!doRegem) continue;
-      const patch: { imagemUrl?: string; disponivel?: boolean } = {};
-      if (doRegem.imagemUrl && doRegem.imagemUrl !== o.imagemUrl)
-        patch.imagemUrl = doRegem.imagemUrl;
+        (naEtapa.length ? naEtapa : porCodigo.get(ref.codigo));
+      if (!achadas) continue;
+
+      const patch: {
+        precoCentavosDelta?: number;
+        imagemUrl?: string;
+        disponivel?: boolean;
+      } = {};
+      const preco = oMesmoEmTodas(achadas, 'precoCentavosDelta');
+      if (segue.preco && preco !== null && preco !== o.precoCentavosDelta)
+        patch.precoCentavosDelta = preco;
+      const imagemUrl = oMesmoEmTodas(achadas, 'imagemUrl');
+      if (imagemUrl && imagemUrl !== o.imagemUrl) patch.imagemUrl = imagemUrl;
+      const disponivel = oMesmoEmTodas(achadas, 'disponivel');
       if (
-        dispSegue &&
-        doRegem.disponivel !== null &&
-        doRegem.disponivel !== o.disponivel
+        segue.disponibilidade &&
+        disponivel !== null &&
+        disponivel !== o.disponivel
       )
-        patch.disponivel = doRegem.disponivel;
+        patch.disponivel = disponivel;
       if (!Object.keys(patch).length) continue;
       await this.prisma.complementoOpcao.update({
         where: { id: o.id },
@@ -954,12 +1005,48 @@ export function disponivelDaOpcao(ro: RegemOpcao): boolean | null {
 }
 
 /**
+ * O preço da opção pelo Regem, em centavos. Sem preço lá (`null`) é zero, como na conta da venda
+ * dele; `null` aqui é "não diz" — o campo não veio, ou veio o que não é número — e nada muda: virar
+ * zero venderia o adicional de graça.
+ */
+export function precoDaOpcao(ro: RegemOpcao): number | null {
+  const bruto: unknown = ro.precoDelta;
+  if (bruto === undefined) return null;
+  if (bruto === null) return 0;
+  return Number.isFinite(parseFloat(String(bruto)))
+    ? reaisToCentavos(ro.precoDelta)
+    : null;
+}
+
+/**
  * A etapa deixa escolher a mesma opção mais de uma vez? `null` quando o Regem não diz a regra
  * (anterior a 27/12/2026 — quem chama não muda nada).
  */
 export function repeteNoRegem(rg: RegemGrupo): boolean | null {
   const regra = (rg.regra ?? '').trim();
   return regra ? regra === 'varias_com_repeticao' : null;
+}
+
+/** A opção dentro do produto: o nome da etapa e o código PDV. */
+function chaveDaEtapa(etapa: string, codigo: string): string {
+  return JSON.stringify([normalizar(etapa), codigo]);
+}
+
+function acrescentar<T>(mapa: Map<string, T[]>, chave: string, valor: T): void {
+  const lista = mapa.get(chave);
+  if (lista) lista.push(valor);
+  else mapa.set(chave, [valor]);
+}
+
+/** O valor do campo quando TODAS dizem o mesmo; senão `null` (não se sabe qual vale). */
+function oMesmoEmTodas<K extends keyof OpcaoNoRegem>(
+  opcoes: OpcaoNoRegem[],
+  campo: K,
+): OpcaoNoRegem[K] | null {
+  const [primeira, ...resto] = opcoes;
+  return primeira && resto.every((o) => o[campo] === primeira[campo])
+    ? primeira[campo]
+    : null;
 }
 
 /** Normaliza um nome para casamento: trim + lower-case. */
