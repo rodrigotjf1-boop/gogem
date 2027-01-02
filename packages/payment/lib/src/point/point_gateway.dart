@@ -12,6 +12,7 @@ abstract interface class PointGateway {
   Future<PointCharge> status(String chargeId);
 
   /// Cancela a cobrança. A resposta diz o que valeu: `approved` = o cliente pagou antes. Se a
-  /// maquininha já mostra o valor, só ela mesma cancela (regra do Mercado Pago).
-  Future<PointCharge> cancelar(String chargeId);
+  /// maquininha já mostra o valor, só ela mesma cancela (regra do Mercado Pago): com [espera], a
+  /// resposta vem com `naMaquininha` e a cobrança segue valendo; sem, o totem larga dela.
+  Future<PointCharge> cancelar(String chargeId, {bool espera = false});
 }

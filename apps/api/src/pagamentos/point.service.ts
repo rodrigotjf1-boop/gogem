@@ -31,10 +31,15 @@ export interface PointView {
   status: string;
   amountCents: number;
   tipo: string;
+  /** Não deu para cancelar de longe: o valor está na tela da maquininha, e só ela o tira de lá. */
+  naMaquininha?: true;
 }
 
-/** Cobrança aberta há mais do que isto na mesma maquininha foi abandonada (o totem espera 120 s). */
-const ABANDONADA_APOS_MS = 3 * 60_000;
+/**
+ * Cobrança aberta há mais do que isto na mesma maquininha foi abandonada: o totem espera 120 s pelo
+ * pagamento e mais 90 s para a pessoa cancelar na maquininha.
+ */
+const ABANDONADA_APOS_MS = 5 * 60_000;
 /** Quantas cobranças esquecidas se tenta tirar da maquininha antes de mandar a nova. */
 const LIMPAR_ATE = 3;
 
@@ -151,9 +156,15 @@ export class PointService {
         amountCents: dto.amountCents,
         orderId: dto.orderId,
         tipo,
+        // A tentativa anterior terminou sem cobrar: com a mesma chave, o Mercado Pago poderia devolver
+        // a resposta dela. Só a que ficou SEM resposta repete a chave, para não acender duas vezes.
+        chave:
+          existente && existente.status !== 'pending'
+            ? `${dto.orderId}:${Date.now()}`
+            : dto.orderId,
       }));
     } catch (e) {
-      throw await this.naoAcionou(linha, e);
+      throw await this.naoAcionou(linha, e, existente?.status === 'error');
     }
     const criada = await this.prisma.pointPayment.update({
       where: { id: linha.id },
@@ -163,8 +174,15 @@ export class PointService {
     return this._view(criada);
   }
 
-  /** A maquininha não foi acionada: guarda o que se sabe e devolve o erro para o totem. */
-  private async naoAcionou(p: Cobranca, e: unknown): Promise<Error> {
+  /**
+   * A maquininha não foi acionada: guarda o que se sabe e devolve o erro para o totem. `deNovo`: o
+   * totem repete a cada poucos segundos enquanto a maquininha está ocupada, e o diário só leva a 1ª.
+   */
+  private async naoAcionou(
+    p: Cobranca,
+    e: unknown,
+    deNovo: boolean,
+  ): Promise<Error> {
     const m = e instanceof Error ? e.message : String(e);
     this.logger.warn(`Maquininha não acionada (pedido ${p.orderId}): ${m}`);
     if (e instanceof PspSemRespostaError) {
@@ -184,7 +202,7 @@ export class PointService {
       data: { status: 'error' },
     });
     await this.conferencia.desistir(p.orderId, 'A maquininha não foi acionada');
-    await this.registrar(recusada, 'recusada');
+    if (!deNovo) await this.registrar(recusada, 'recusada');
     return e instanceof MaquininhaOcupadaError
       ? new ConflictException(e.message)
       : new BadGatewayException(MSG_COBRANCA_NAO_ACEITA);
@@ -309,12 +327,14 @@ export class PointService {
    * que sabe ouvir (`aceitaAprovado`) conclui a venda; o que ignora esta resposta já disse
    * "cancelado" ao cliente, e o dinheiro volta sozinho.
    *
-   * Ao totem a resposta é sempre "cancelada", mas no banco ela só vira `cancelled` com o Mercado
-   * Pago confirmando: ele recusa o cancelamento quando a cobrança já está na tela da maquininha.
+   * O Mercado Pago recusa o cancelamento quando a cobrança já está na tela da maquininha. O totem que
+   * espera por ela (`esperaMaquininha`) ouve isso e segue acompanhando a MESMA cobrança: ninguém
+   * desistiu ainda, e quem pagar leva o pedido. Ao totem que não espera, a resposta é sempre
+   * "cancelada", mas no banco ela só vira `cancelled` com o Mercado Pago confirmando.
    */
   async cancelar(
     id: string,
-    opcoes: { aceitaAprovado?: boolean } = {},
+    opcoes: { aceitaAprovado?: boolean; esperaMaquininha?: boolean } = {},
   ): Promise<PointView> {
     const p = await this.prisma.pointPayment.findFirst({ where: { id } });
     if (!p) throw new NotFoundException('Cobrança Point não encontrada.');
@@ -323,6 +343,14 @@ export class PointService {
 
     if (atual.status === 'approved' && opcoes.aceitaAprovado) {
       return this.paraOTotem(atual);
+    }
+    const jaPedido =
+      atual.status === 'pending' && opcoes.esperaMaquininha
+        ? await this.cancelarNoMercadoPago(atual, gw)
+        : null;
+    if (jaPedido === 'recusada') {
+      await this.registrar(atual, 'cancelar');
+      return { ...this._view(atual), naMaquininha: true };
     }
     const motivo =
       atual.status === 'approved'
@@ -333,7 +361,7 @@ export class PointService {
       // Só não vale quando o totem já soube do "aprovado" por outra consulta: aí a venda é dele.
       if (!desistiu) return this.paraOTotem(atual);
     } else if (atual.status === 'pending') {
-      const r = await this.cancelarNoMercadoPago(atual, gw);
+      const r = jaPedido ?? (await this.cancelarNoMercadoPago(atual, gw));
       if (r === 'cancelada') atual = { ...atual, status: 'cancelled' };
       else await this.registrar(atual, 'cancelar');
     }

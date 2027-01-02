@@ -3,7 +3,9 @@ import 'package:test/test.dart';
 
 /// Gateway Point fake: devolve uma sequência de status ('throw' = erro de rede)
 /// e registra se `cancelar` foi chamado (para provar o cancelamento remoto).
-/// `aoCancelar` é o que o servidor responde ao cancelamento.
+/// `aoCancelar` é o que o servidor responde ao cancelamento; `presa` = o valor já está na tela da
+/// maquininha, e de longe ninguém o cancela (só quem larga a cobrança ouve `aoCancelar`).
+/// `ocupadaPor` = quantas tentativas encontram a maquininha com outra cobrança.
 class _FakePointGateway implements PointGateway {
   _FakePointGateway(
     this._statuses, {
@@ -11,17 +13,30 @@ class _FakePointGateway implements PointGateway {
     this.recusa,
     this.onStatus,
     this.aoCancelar = 'cancelled',
+    this.presa = false,
+    this.ocupadaPor = 0,
+    this.aoCriar,
   });
   final List<String> _statuses;
   final bool criarThrows;
   final PaymentException? recusa;
   final void Function()? onStatus;
   final String aoCancelar;
+  final bool presa;
+  final int ocupadaPor;
+  final void Function()? aoCriar;
   int _i = 0;
+  int criacoes = 0;
   bool cancelou = false;
+
+  /// Cada cancelamento pedido: `true` = disposto a esperar pela maquininha.
+  final cancelamentos = <bool>[];
 
   @override
   Future<PointCharge> criar(PaymentRequest req) async {
+    criacoes++;
+    aoCriar?.call();
+    if (criacoes <= ocupadaPor) throw const MaquininhaOcupadaException(_ocupada);
     if (recusa != null) throw recusa!;
     if (criarThrows) throw Exception('point down');
     return PointCharge(
@@ -41,12 +56,19 @@ class _FakePointGateway implements PointGateway {
   }
 
   @override
-  Future<PointCharge> cancelar(String chargeId) async {
+  Future<PointCharge> cancelar(String chargeId, {bool espera = false}) async {
     cancelou = true;
+    cancelamentos.add(espera);
+    if (presa && espera) {
+      return PointCharge(
+          id: chargeId, status: 'pending', amountCents: 100, naMaquininha: true);
+    }
     if (aoCancelar == 'throw') throw Exception('net');
     return PointCharge(id: chargeId, status: aoCancelar, amountCents: 100);
   }
 }
+
+const _ocupada = 'A maquininha está com outra cobrança aberta.';
 
 /// Relógio que anda 60 s a cada leitura: o tempo de exibição acaba em poucas voltas.
 DateTime Function() _relogioRapido() {
@@ -227,6 +249,136 @@ void main() {
       expect(gw.cancelou, isTrue);
       expect(r.message, startsWith('Pagamento cancelado.'));
       p.dispose();
+    });
+
+    group('o valor já está na tela da maquininha', () {
+      /// O cliente desiste na 1ª consulta; depois disso a maquininha diz [depois], volta a volta.
+      Future<(PaymentResult, _FakePointGateway, List<String>)> desistir(
+          List<String> depois,
+          {DateTime Function()? clock,
+          String aoLargar = 'cancelled'}) async {
+        late PointProvider p;
+        var consultas = 0;
+        final gw = _FakePointGateway(['pending', 'pending', ...depois],
+            presa: true, aoCancelar: aoLargar, onStatus: () {
+          if (++consultas == 1) p.cancelar();
+        });
+        p = PointProvider(gw, pollInterval: Duration.zero, clock: clock);
+        final etapas = <String>[];
+        final sub = p.events.listen((e) {
+          if (e is PaymentStage) etapas.add(e.stage);
+        });
+        final r = await p.start(_req());
+        await Future<void>.delayed(Duration.zero);
+        await sub.cancel();
+        p.dispose();
+        return (r, gw, etapas);
+      }
+
+      test('espera a pessoa cancelar nela, e só então diz que cancelou', () async {
+        final (r, gw, etapas) =
+            await desistir(['pending', 'throw', 'pending', 'cancelled']);
+        expect(r.status, PaymentStatus.cancelled);
+        expect(r.message, 'Pagamento cancelado. Nada foi cobrado.');
+        expect(etapas, [
+          'aguardando_maquininha',
+          PaymentStage.cancelando,
+          PaymentStage.canceleNaMaquininha,
+        ]);
+        expect(gw.cancelamentos, [true]); // ninguém largou a cobrança
+      });
+
+      test('mudou de ideia e pagou nela: o pedido vale', () async {
+        final (r, gw, _) = await desistir(['pending', 'approved']);
+        expect(r.status, PaymentStatus.approved);
+        expect(r.providerTxnId, 'pt1');
+        expect(gw.cancelamentos, [true]);
+      });
+
+      test('ninguém cancelou nela: larga a cobrança e avisa', () async {
+        final (r, gw, _) = await desistir(const [], clock: _relogioRapido());
+        expect(r.status, PaymentStatus.cancelled);
+        expect(r.message, contains('cancele nela também'));
+        expect(gw.cancelamentos, [true, false]); // agora o servidor sabe que o totem desistiu
+      });
+
+      test('pagou no instante em que o totem a largou => approved', () async {
+        final (PaymentResult r, _, _) = await desistir(const [],
+            clock: _relogioRapido(), aoLargar: 'approved');
+        expect(r.status, PaymentStatus.approved);
+      });
+
+      test('o tempo do pagamento acabou: espera do mesmo jeito', () async {
+        var t = DateTime(2026);
+        final gw = _FakePointGateway(
+            ['pending', 'pending', 'pending', 'cancelled'],
+            presa: true);
+        final p = PointProvider(gw,
+            pollInterval: Duration.zero,
+            displayTimeout: const Duration(seconds: 20),
+            clock: () => t = t.add(const Duration(seconds: 10)));
+        final r = await p.start(_req());
+        expect(r.status, PaymentStatus.timeout);
+        expect(r.message, 'Tempo do pagamento esgotado. Nada foi cobrado.');
+        p.dispose();
+      });
+    });
+
+    group('a maquininha está com outra cobrança', () {
+      test('espera ela ficar livre, avisando a tela, e então cobra', () async {
+        final gw = _FakePointGateway(['approved'], ocupadaPor: 3);
+        final p = PointProvider(gw,
+            pollInterval: Duration.zero, pausaDaOcupada: Duration.zero);
+        final etapas = <String>[];
+        final sub = p.events.listen((e) {
+          if (e is PaymentStage) etapas.add(e.stage);
+        });
+        final r = await p.start(_req());
+        await sub.cancel();
+        expect(r.status, PaymentStatus.approved);
+        expect(gw.criacoes, 4);
+        expect(etapas, [
+          for (var i = 0; i < 3; i++) PaymentStage.maquininhaOcupada,
+          'aguardando_maquininha',
+        ]);
+        p.dispose();
+      });
+
+      test('não ficou livre no prazo: o motivo chega inteiro à tela', () async {
+        final gw = _FakePointGateway(const [], ocupadaPor: 99);
+        final p = PointProvider(gw,
+            pausaDaOcupada: Duration.zero, clock: _relogioRapido());
+        await expectLater(
+          () => p.start(_req()),
+          throwsA(isA<PaymentRefusedException>()
+              .having((e) => e.message, 'message', _ocupada)),
+        );
+        expect(gw.criacoes, lessThan(5));
+        p.dispose();
+      });
+
+      test('o cliente desiste da espera: nada foi cobrado nem cancelado', () async {
+        late PointProvider p;
+        final gw = _FakePointGateway(const [],
+            ocupadaPor: 99, aoCriar: () => p.cancelar());
+        p = PointProvider(gw, pausaDaOcupada: Duration.zero);
+        final r = await p.start(_req());
+        expect(r.status, PaymentStatus.cancelled);
+        expect(r.message, 'Pagamento cancelado. Nada foi cobrado.');
+        expect(gw.criacoes, 1);
+        expect(gw.cancelou, isFalse);
+        p.dispose();
+      });
+
+      test('desistiu no instante em que ela ficou livre: a cobrança sai de lá', () async {
+        late PointProvider p;
+        final gw = _FakePointGateway(const [], aoCriar: () => p.cancelar());
+        p = PointProvider(gw, pollInterval: Duration.zero);
+        final r = await p.start(_req());
+        expect(r.status, PaymentStatus.cancelled);
+        expect(gw.cancelou, isTrue);
+        p.dispose();
+      });
     });
 
     test('falha ao acionar a maquininha => PaymentCommunicationException', () async {

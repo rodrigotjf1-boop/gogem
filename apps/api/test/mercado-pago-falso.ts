@@ -65,6 +65,11 @@ export class MercadoPagoFalso {
     this.cobranca(orderId).state = 'ON_TERMINAL';
   }
 
+  /** A pessoa cancela na tela da maquininha. */
+  cancelarNaMaquininha(orderId: string): void {
+    this.cobranca(orderId).state = 'CANCELED';
+  }
+
   /** O cliente passa o cartão. */
   passarCartao(orderId: string, status = 'approved'): PagamentoFalso {
     const c = this.cobranca(orderId);

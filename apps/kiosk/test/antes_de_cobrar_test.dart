@@ -10,6 +10,7 @@ import 'package:gogem_kiosk/core/kiosk/inatividade_guard.dart'
 import 'package:gogem_kiosk/core/pareamento/device_token.dart';
 import 'package:gogem_kiosk/core/router.dart';
 import 'package:gogem_kiosk/data/api/gogem_api.dart';
+import 'package:gogem_kiosk/data/catalog/aparencia.dart';
 import 'package:gogem_kiosk/data/catalog/catalog_models.dart';
 import 'package:gogem_kiosk/data/catalog/catalog_sync.dart';
 import 'package:gogem_kiosk/domain/fiscal/fiscal_loja.dart';
@@ -18,6 +19,7 @@ import 'package:gogem_kiosk/domain/order/order_models.dart';
 import 'package:gogem_kiosk/domain/order/order_repository.dart'
     show orderRepositoryProvider;
 import 'package:gogem_kiosk/domain/payment/payment_provider.dart';
+import 'package:gogem_kiosk/features/pedido/maquininha_com_cobranca.dart';
 import 'package:gogem_kiosk/printing/fila_impressao.dart'
     show filaImpressaoProvider;
 import 'package:gogem_kiosk/printing/printer_providers.dart';
@@ -145,6 +147,12 @@ class _Cena {
   /// O que valeu ao desistir. Enquanto não completa, a tela espera.
   final desistencia = Completer<String>();
 
+  /// O valor já está na tela da maquininha: o servidor diz que de longe não dá para cancelar.
+  bool presa = false;
+
+  /// O modelo de tela da loja.
+  Map<String, dynamic> aparencia = const {};
+
   late ProviderContainer container;
 
   int vezes(String rota) => chamadas.where((c) => c == rota).length;
@@ -168,6 +176,9 @@ class _Cena {
         'POST /vendas' => vender(),
         'POST /pagamentos/point' => acionar(),
         'GET /pagamentos/point/pt-1' => Future.value(_json(cobranca(naMaquininha))),
+        'POST /pagamentos/point/pt-1/cancelar'
+            when presa && corpo['esperaMaquininha'] == true =>
+          Future.value(_json({...cobranca('pending'), 'naMaquininha': true}, 201)),
         'POST /pagamentos/point/pt-1/cancelar' =>
           desistencia.future.then((s) => _json(cobranca(s), 201)),
         _ => Future.value(_json({})),
@@ -181,6 +192,15 @@ class _Cena {
         printerTransportProvider.overrideWithValue(papel),
         filaImpressaoProvider.overrideWith((ref) => FakeFilaImpressao()),
         fiscalProvider.overrideWith((ref) async => const FiscalLoja()),
+        aparenciaProvider
+            .overrideWith((ref) async => Aparencia.fromJson(aparencia)),
+        // As esperas contam pelo relógio do teste, que só anda quando ele manda.
+        pointProviderProvider.overrideWith((ref) {
+          final p = PointProvider(HttpPointGateway(ref.watch(gogemApiProvider)),
+              clock: tester.binding.clock.now);
+          ref.onDispose(p.dispose);
+          return p;
+        }),
         gogemApiProvider.overrideWithValue(GogemApi(
             baseUrl: 'https://nuvem/api',
             bearer: '',
@@ -548,7 +568,8 @@ void main() {
       expect(find.text('CANCELANDO O PAGAMENTO…'), findsOneWidget);
 
       await _bombear(tester, 25);
-      expect(cena.corpos['POST /pagamentos/point/pt-1/cancelar'], [{'aceitaAprovado': true}]);
+      expect(cena.corpos['POST /pagamentos/point/pt-1/cancelar'],
+          [{'aceitaAprovado': true, 'esperaMaquininha': true}]);
       cena.desistencia.complete('cancelled');
       await _bombear(tester, 12);
       // Com o valor já na maquininha, só ela cancela: a tela diz isso.
@@ -571,16 +592,133 @@ void main() {
       await cena.sair(tester);
     });
 
-    testWidgets('a maquininha está presa em outra cobrança: o cliente lê o que fazer',
+    // O valor já está na tela da maquininha, e o Mercado Pago não o tira de longe. Antes, o totem
+    // dizia "cancelado" e ia embora: o próximo cliente encontrava a maquininha presa (ERR-098).
+    testWidgets('desistiu com o valor na maquininha: a tela manda cancelar nela e espera',
         (tester) async {
-      const texto = 'A maquininha está com outra cobrança aberta. Cancele nela e tente de novo.';
-      final cena = await ateAMaquininha(tester,
-          _Cena()..acionar = () async => _json({'statusCode': 409, 'message': texto}, 409));
-      await _bombear(tester, 6);
-      expect(cena.erro, texto);
+      final cena = await ateAMaquininha(tester, _Cena()..presa = true);
+      await cena.tocar(tester, 'point-cancelar', 25);
+      expect(find.byKey(const ValueKey('cancele-na-maquininha')), findsOneWidget);
+      expect(find.textContaining('a cobrança de R\$ 7,00'), findsOneWidget);
+      expect(find.byKey(const ValueKey('pagamento-erro')), findsNothing);
+      expect(cena.vezes('POST /vendas/falha'), 0); // ainda não acabou
+
+      cena.naMaquininha = 'cancelled';
+      await _bombear(tester, 25);
+      expect(cena.erro, 'Pagamento cancelado. Nada foi cobrado.');
+      expect(cena.vezes('POST /pagamentos/point/pt-1/cancelar'), 1);
+      expect(cena.vezes('POST /vendas/falha'), 1);
       expect(cena.vezes('POST /vendas'), 0);
-      expect(find.byKey(const ValueKey('forma-cartao')), findsOneWidget);
+      expect(cena.repo.pedidos.single['status'], 'cancelado');
+      expect(cena.container.read(cartProvider).vazio, isFalse);
     });
+
+    testWidgets('mudou de ideia e pagou na maquininha: o pedido se conclui', (tester) async {
+      final cena = await ateAMaquininha(tester, _Cena()..presa = true);
+      await cena.tocar(tester, 'point-cancelar', 25);
+      cena.naMaquininha = 'approved';
+      await _bombear(tester, 45);
+      expect(find.text('PEDIDO CONFIRMADO!'), findsOneWidget);
+      expect(cena.vezes('POST /vendas'), 1);
+      await cena.sair(tester);
+    });
+
+    testWidgets('ninguém cancelou nela em 90 segundos: larga a cobrança e avisa', (tester) async {
+      final cena = await ateAMaquininha(tester, _Cena()..presa = true);
+      cena.desistencia.complete('cancelled');
+      await cena.tocar(tester, 'point-cancelar', 25);
+      for (var i = 0; i < 50; i++) {
+        await tester.pump(const Duration(seconds: 2));
+      }
+      expect(cena.erro, contains('cancele nela também'));
+      // A 2ª diz ao servidor que o totem desistiu: o que for pago dali em diante volta sozinho.
+      expect(cena.corpos['POST /pagamentos/point/pt-1/cancelar'], [
+        {'aceitaAprovado': true, 'esperaMaquininha': true},
+        {'aceitaAprovado': true},
+      ]);
+      expect(cena.container.read(vendaEmAndamentoDesdeProvider), isNull);
+    });
+
+    group('a maquininha está com outra cobrança', () {
+      const texto = 'A maquininha está com outra cobrança aberta. Cancele nela e tente de novo.';
+      Future<http.Response> ocupada() async => _json({'statusCode': 409, 'message': texto}, 409);
+
+      testWidgets('a tela diz o que fazer, e a deste pedido entra sozinha', (tester) async {
+        final cena = await ateAMaquininha(tester, _Cena()..acionar = ocupada);
+        await _bombear(tester, 6);
+        expect(find.byKey(const ValueKey('maquininha-ocupada')), findsOneWidget);
+        expect(find.textContaining('A sua, de R\$ 7,00'), findsOneWidget);
+
+        cena.acionar = () async => _json(_Cena.cobranca('pending'), 201);
+        await _bombear(tester, 45);
+        expect(find.text('PAGUE NA MAQUININHA'), findsOneWidget);
+        cena.naMaquininha = 'approved';
+        await _bombear(tester, 45);
+        expect(find.text('PEDIDO CONFIRMADO!'), findsOneWidget);
+        // O mesmo pedido o tempo todo: um só na fila, e uma venda.
+        expect(cena.corpos['POST /pagamentos/point']!.map((c) => c['orderId']).toSet(),
+            {cena.repo.pedidos.single['uuid']});
+        expect(cena.vezes('POST /vendas'), 1);
+        await cena.sair(tester);
+      });
+
+      testWidgets('desiste da espera: volta às formas de pagamento, sem cobrança', (tester) async {
+        final cena = await ateAMaquininha(tester, _Cena()..acionar = ocupada);
+        await _bombear(tester, 6);
+        await cena.tocar(tester, 'point-cancelar', 45);
+        expect(cena.erro, 'Pagamento cancelado. Nada foi cobrado.');
+        expect(cena.vezes('POST /pagamentos/point/pt-1/cancelar'), 0);
+        expect(find.byKey(const ValueKey('forma-cartao')), findsOneWidget);
+      });
+
+      testWidgets('não ficou livre em um minuto: o cliente lê o motivo', (tester) async {
+        final cena = await ateAMaquininha(tester, _Cena()..acionar = ocupada);
+        for (var i = 0; i < 20; i++) {
+          await tester.pump(const Duration(seconds: 4));
+        }
+        expect(cena.erro, texto);
+        expect(cena.vezes('POST /vendas'), 0);
+        expect(find.byKey(const ValueKey('forma-cartao')), findsOneWidget);
+      });
+    });
+
+    // Os avisos da maquininha em todos os modelos, no totem em pé e numa tela deitada.
+    for (final modelo in ['padrao', 'gogen', 'brasa', 'burger', 'brasa2', 'vitrine', 'estudio', 'neon', 'diner']) {
+      for (final tela in const [Size(1080, 1920), Size(800, 600)]) {
+        for (final deOutro in [true, false]) {
+          testWidgets(
+              '$modelo ${tela.width.toInt()}×${tela.height.toInt()}: '
+              '${deOutro ? 'maquininha ocupada' : 'cancele na maquininha'} sem nada cortado',
+              (tester) async {
+            tester.view.physicalSize = tela;
+            tester.view.devicePixelRatio = 1.0;
+            addTearDown(tester.view.reset);
+            var toques = 0;
+            await tester.pumpWidget(ProviderScope(
+              overrides: [
+                aparenciaProvider.overrideWith((ref) async =>
+                    Aparencia.fromJson({'temaPreset': modelo, 'animacoes': 'reduzido'})),
+              ],
+              child: MaterialApp(
+                home: MaquininhaComCobranca(
+                  totalCentavos: 1234567,
+                  deOutroPedido: deOutro,
+                  onCancelar: () => toques++,
+                ),
+              ),
+            ));
+            await tester.pump();
+            expect(tester.takeException(), isNull);
+            expect(find.textContaining('R\$ 12.345,67'), findsOneWidget);
+            final botao = find.byKey(const ValueKey('point-cancelar'));
+            if (!deOutro) return expect(botao, findsNothing);
+            await tester.ensureVisible(botao);
+            await tester.tap(botao);
+            expect(toques, 1);
+          });
+        }
+      }
+    }
   });
 
   group('a loja não respondeu depois de pago: a senha é a do totem', () {

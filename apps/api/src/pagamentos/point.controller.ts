@@ -123,6 +123,7 @@ export class PointController {
   cancelar(@Param('id') id: string, @Body() dto: CancelarPointDto = {}) {
     return this.service.cancelar(id, {
       aceitaAprovado: dto?.aceitaAprovado === true,
+      esperaMaquininha: dto?.esperaMaquininha === true,
     });
   }
 

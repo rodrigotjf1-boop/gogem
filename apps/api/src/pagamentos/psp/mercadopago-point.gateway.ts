@@ -132,6 +132,8 @@ export interface CriarPointInput {
   orderId: string;
   /** 'credit' | 'debit'. */
   tipo: string;
+  /** A chave de idempotência desta tentativa; sem ela, o número do pedido. */
+  chave?: string;
 }
 
 export interface PointIntentCriado {
@@ -197,7 +199,10 @@ export class MercadoPagoPointGateway {
         `${BASE}/point/integration-api/devices/${this.deviceId}/payment-intents`,
         {
           method: 'POST',
-          headers: { ...this._headers(), 'X-Idempotency-Key': input.orderId },
+          headers: {
+            ...this._headers(),
+            'X-Idempotency-Key': input.chave ?? input.orderId,
+          },
           body: JSON.stringify({
             amount: input.amountCents, // Point API usa CENTAVOS (int)
             additional_info: {

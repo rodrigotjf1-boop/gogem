@@ -147,6 +147,144 @@ describe('cartão na maquininha', () => {
     expect(l.mp.cobranca('velha').state).toBe('CANCELED');
   });
 
+  describe('o totem que espera a maquininha (app 0.6.17)', () => {
+    const desistir = (id: string) =>
+      l.totem(() =>
+        l.point.cancelar(id, { aceitaAprovado: true, esperaMaquininha: true }),
+      );
+    const origens = () =>
+      l.banco.linhas.pointJournal.map((j) => String(j.origem));
+
+    it('o valor já está na tela dela: ouve isso, e a cobrança segue valendo até ser cancelada lá', async () => {
+      const c = await cobrarNoCartao('o1');
+      l.mp.aMaquininhaPegou('o1');
+
+      expect(await desistir(c.id)).toMatchObject({
+        status: 'pending',
+        naMaquininha: true,
+      });
+      expect(l.conferencia('o1').desistiuEm ?? null).toBeNull();
+
+      l.mp.cancelarNaMaquininha('o1');
+      expect((await statusDoCartao(c.id)).status).toBe('cancelled');
+      // A maquininha ficou livre: a do próximo cliente entra.
+      expect((await cobrarNoCartao('o2')).status).toBe('pending');
+    });
+
+    it('mudou de ideia e pagou nela: leva o pedido, e o dinheiro não volta', async () => {
+      const c = await cobrarNoCartao('o1');
+      l.mp.aMaquininhaPegou('o1');
+      await desistir(c.id);
+      await l.passar(MIN);
+      l.mp.passarCartao('o1');
+
+      expect((await statusDoCartao(c.id)).status).toBe('approved');
+      expect(await l.vender('o1')).toMatchObject({ senha: 'T-5' });
+      await l.passar(HORA);
+
+      expect(l.mp.comALoja('o1')).toBe(1000);
+      expect(l.mp.estornos).toHaveLength(0);
+    });
+
+    it('ninguém cancelou nela e o totem largou a cobrança: quem pagar depois recebe de volta', async () => {
+      const c = await cobrarNoCartao('o1');
+      l.mp.aMaquininhaPegou('o1');
+      await desistir(c.id);
+      await l.passar(90 * SEG);
+      expect(
+        (await l.totem(() => l.point.cancelar(c.id, { aceitaAprovado: true })))
+          .status,
+      ).toBe('cancelled');
+
+      l.mp.passarCartao('o1');
+      await l.passar(10 * MIN);
+      expect(l.mp.comALoja('o1')).toBe(0);
+      expect(l.conferencia('o1').desfecho).toBe('estornado');
+    });
+
+    it('o totem apagou no meio da espera: a rotina resolve sozinha, sem cobrar ninguém', async () => {
+      const c = await cobrarNoCartao('o1');
+      l.mp.aMaquininhaPegou('o1');
+      await desistir(c.id);
+      await l.passar(6 * MIN);
+      l.mp.passarCartao('o1');
+      await l.passar(10 * MIN);
+      expect(l.mp.comALoja('o1')).toBe(0);
+    });
+
+    it('a maquininha ainda não pegou: cancela de longe, com um pedido só ao Mercado Pago', async () => {
+      const c = await cobrarNoCartao('o1');
+      const r = await desistir(c.id);
+      expect(r.status).toBe('cancelled');
+      expect(r.naMaquininha).toBeUndefined();
+      expect(l.mp.cobranca('o1').state).toBe('CANCELED');
+      await l.passar(MIN);
+      expect(l.conferencia('o1').desfecho).toBe('sem_cobranca');
+    });
+
+    it('já tinha pago: aprovado, e a venda segue', async () => {
+      const c = await cobrarNoCartao('o1');
+      l.mp.passarCartao('o1');
+      expect((await desistir(c.id)).status).toBe('approved');
+    });
+
+    it('maquininha ocupada: repete o MESMO pedido até ela ficar livre, cobra uma vez e vende', async () => {
+      await cobrarNoCartao('velha');
+      l.mp.aMaquininhaPegou('velha');
+      const chaves: string[] = [];
+      const original = l.mp.fetch;
+      vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
+        if (init.method === 'POST' && String(url).includes('payment-intents')) {
+          chaves.push(
+            String(new Headers(init.headers).get('x-idempotency-key')),
+          );
+        }
+        return original(url, init);
+      });
+
+      for (let i = 0; i < 4; i++) {
+        await expect(cobrarNoCartao('o2')).rejects.toMatchObject({
+          status: 409,
+        });
+        vi.setSystemTime(Date.now() + 4 * SEG);
+      }
+      l.mp.cancelarNaMaquininha('velha');
+      const c = await cobrarNoCartao('o2');
+      expect(c.status).toBe('pending');
+
+      // Cada tentativa é um pedido novo para o Mercado Pago: com a chave repetida, ele poderia
+      // devolver o "ocupada" da primeira para sempre.
+      expect(new Set(chaves).size).toBe(5);
+      // O diário conta a recusa uma vez, não a cada 4 segundos.
+      expect(origens().filter((o) => o === 'recusada')).toHaveLength(1);
+
+      l.mp.passarCartao('o2');
+      expect((await statusDoCartao(c.id)).status).toBe('approved');
+      await l.vender('o2');
+      await l.passar(HORA);
+      expect(l.mp.comALoja('o2')).toBe(1000);
+      expect(l.mp.estornos).toHaveLength(0);
+    });
+
+    it('a que ficou SEM resposta repete com a mesma chave: a maquininha não acende duas vezes', async () => {
+      const chaves: string[] = [];
+      const original = l.mp.fetch;
+      vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
+        if (init.method === 'POST' && String(url).includes('payment-intents')) {
+          chaves.push(
+            String(new Headers(init.headers).get('x-idempotency-key')),
+          );
+        }
+        return original(url, init);
+      });
+      l.mp.aoCriar = 'sem_resposta';
+      await expect(cobrarNoCartao('o1')).rejects.toMatchObject({ status: 503 });
+      l.mp.aoCriar = 'ok';
+      await cobrarNoCartao('o1').catch(() => undefined);
+      expect(chaves).toEqual(['o1', 'o1']);
+    });
+  });
+
   it('a cobrança de OUTRO totem na mesma maquininha não é derrubada', async () => {
     await cobrarNoCartao('do-totem-1');
     l.banco.por('dispositivo', {
@@ -196,9 +334,9 @@ describe('cartão na maquininha', () => {
     expect(l.conferencia('o1').desfecho).toBe('sem_cobranca');
   });
 
-  it('antes de 4 minutos a rotina não mexe: o totem ainda está esperando o cliente', async () => {
+  it('antes de 5 minutos a rotina não mexe: o totem ainda está esperando o cliente', async () => {
     await cobrarNoCartao('o1');
-    await l.passar(3 * MIN + 45 * SEG);
+    await l.passar(4 * MIN + 45 * SEG);
     expect(l.mp.cobranca('o1').state).toBe('OPEN');
   });
 

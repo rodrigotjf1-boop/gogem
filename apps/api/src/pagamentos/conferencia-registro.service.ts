@@ -32,10 +32,11 @@ const MIN = 60 * SEG;
 
 /**
  * Quanto a rotina espera antes da primeira conferida: o tempo em que o TOTEM ainda acompanha a
- * cobrança (120 s no cartão e 300 s no PIX), com folga para a última consulta e o cancelamento.
+ * cobrança (no cartão, 120 s mais 90 s para a pessoa cancelar na maquininha; no PIX, 300 s), com folga
+ * para a última consulta e o cancelamento.
  */
 export const ESPERA_DO_TOTEM_MS: Record<MeioDaCobranca, number> = {
-  point: 4 * MIN,
+  point: 5 * MIN,
   pix: 6.5 * MIN,
 };
 
