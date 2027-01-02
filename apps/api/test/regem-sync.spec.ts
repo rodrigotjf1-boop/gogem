@@ -512,6 +512,199 @@ describe('RegemImportService.sincronizarLinkados — foto e venda das opções',
 });
 
 /**
+ * O PREÇO do adicional a cada ciclo (02/01/2027, ERR-096). Na loja, o mesmo código custava R$ 4 numa
+ * etapa e passou a R$ 5 em outra; o totem seguiu com R$ 4 e todo pedido com ele era barrado antes de
+ * cobrar. O par é o id da opção; sem ele, o código na MESMA etapa do MESMO produto.
+ */
+describe('RegemImportService.sincronizarLinkados — o preço dos adicionais', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const produtoRegem = (
+    n: number,
+    etapa: string,
+    opcoes: Record<string, unknown>[],
+  ) => ({
+    id: `rp-${n}`,
+    codigo: `90${n}`,
+    nome: `Lanche ${n}`,
+    precoVenda: '28.00',
+    ativo: true,
+    disponivelCardapio: true,
+    grupos: [{ id: `rg-${n}`, nome: etapa, min: 0, max: 3, opcoes }],
+  });
+  const molho = (id: string, precoDelta: unknown) => ({
+    id,
+    nome: 'Molho',
+    codigoPdv: '103',
+    precoDelta,
+  });
+  const link = (grupoId: string, n: number, nome: string) => ({
+    produto: {
+      externalRefs: [
+        { sistema: 'regem', codigo_pdv: `90${n}`, regem_id: `rp-${n}` },
+      ],
+    },
+    grupo: { id: grupoId, nome, permiteRepetir: false },
+  });
+  const opcaoGogem = (
+    id: string,
+    grupoId: string,
+    precoCentavosDelta: number,
+    regemId?: string,
+  ) => ({
+    id,
+    grupoId,
+    precoCentavosDelta,
+    imagemUrl: null,
+    disponivel: true,
+    externalRefs: [
+      {
+        sistema: 'regem',
+        codigo_pdv: '103',
+        ...(regemId ? { regem_id: regemId } : {}),
+      },
+    ],
+  });
+  const sincronizar = async (
+    produtos: unknown[],
+    links: unknown[],
+    opcoes: unknown[],
+    config?: Record<string, string>,
+  ) => {
+    const { service, prisma, client } = makeImport();
+    if (config) prisma.integracao.findFirst.mockResolvedValue({ config });
+    client.fetchCatalogo.mockResolvedValue({
+      geradoEm: '2027-01-02',
+      categorias: [],
+      produtos,
+    });
+    prisma.produto.findMany.mockResolvedValue([]);
+    prisma.produtoComplemento.findMany.mockResolvedValue(links);
+    prisma.complementoOpcao.findMany.mockResolvedValue(opcoes);
+    const r = await service.sincronizarLinkados();
+    return {
+      alterados: r.alterados,
+      gravou: prisma.complementoOpcao.update.mock.calls.map((c: any) => c[0]),
+    };
+  };
+
+  it('pelo id da opção: o preço novo do Regem chega, e conta para republicar', async () => {
+    const r = await sincronizar(
+      [produtoRegem(0, 'Adicionais', [molho('ro-1', '5.00')])],
+      [link('g-0', 0, 'Adicionais')],
+      [opcaoGogem('go-1', 'g-0', 400, 'ro-1')],
+    );
+    expect(r).toEqual({
+      alterados: 1,
+      gravou: [{ where: { id: 'go-1' }, data: { precoCentavosDelta: 500 } }],
+    });
+  });
+
+  it('o caso da loja: id trocado e o mesmo código com preços diferentes → vale o da etapa do produto', async () => {
+    const r = await sincronizar(
+      [
+        produtoRegem(0, 'Adicionais tradicionais', [
+          molho('ro-novo-0', '5.00'),
+        ]),
+        produtoRegem(1, 'Adicionais 120gr', [molho('ro-novo-1', '4')]),
+      ],
+      [
+        link('g-0', 0, ' adicionais Tradicionais '),
+        link('g-1', 1, 'Adicionais 120gr'),
+      ],
+      [
+        opcaoGogem('go-trad', 'g-0', 400, 'ro-velho-0'),
+        opcaoGogem('go-120', 'g-1', 400, 'ro-velho-1'), // já está como lá
+      ],
+    );
+    expect(r).toEqual({
+      alterados: 1,
+      gravou: [{ where: { id: 'go-trad' }, data: { precoCentavosDelta: 500 } }],
+    });
+  });
+
+  it('a etapa que serve a dois produtos com preços diferentes no Regem não muda', async () => {
+    const r = await sincronizar(
+      [
+        produtoRegem(0, 'Adicionais', [molho('ro-0', '5.00')]),
+        produtoRegem(1, 'Adicionais', [molho('ro-1', '6.00')]),
+      ],
+      [link('g-0', 0, 'Adicionais'), link('g-0', 1, 'Adicionais')],
+      [opcaoGogem('go-1', 'g-0', 400)],
+    );
+    expect(r).toEqual({ alterados: 0, gravou: [] });
+  });
+
+  it('a etapa com outro nome no painel: o código só vale se o catálogo inteiro diz o mesmo preço', async () => {
+    const opcoes = [opcaoGogem('go-1', 'g-0', 400)];
+    const links = [link('g-0', 0, 'Turbine o lanche')];
+    const igual = await sincronizar(
+      [
+        produtoRegem(0, 'Adicionais', [molho('ro-0', '5.00')]),
+        produtoRegem(1, 'Extras', [molho('ro-1', '5')]),
+      ],
+      links,
+      opcoes,
+    );
+    expect(igual.gravou).toEqual([
+      { where: { id: 'go-1' }, data: { precoCentavosDelta: 500 } },
+    ]);
+    const diferente = await sincronizar(
+      [
+        produtoRegem(0, 'Adicionais', [molho('ro-0', '5.00')]),
+        produtoRegem(1, 'Extras', [molho('ro-1', '4')]),
+      ],
+      links,
+      opcoes,
+    );
+    expect(diferente).toEqual({ alterados: 0, gravou: [] });
+  });
+
+  it('preços diferentes não seguram a pausa, que é a mesma em todas', async () => {
+    const r = await sincronizar(
+      [
+        produtoRegem(0, 'Adicionais', [
+          { ...molho('ro-0', '5.00'), disponivel: false },
+        ]),
+        produtoRegem(1, 'Extras', [
+          { ...molho('ro-1', '4'), disponivel: false },
+        ]),
+      ],
+      [],
+      [opcaoGogem('go-1', 'g-0', 400)],
+    );
+    expect(r.gravou).toEqual([
+      { where: { id: 'go-1' }, data: { disponivel: false } },
+    ]);
+  });
+
+  it('sem preço no Regem é zero; campo que não veio, ou que não é número, não mexe', async () => {
+    const com = (precoDelta: unknown) =>
+      sincronizar(
+        [produtoRegem(0, 'Adicionais', [molho('ro-1', precoDelta)])],
+        [link('g-0', 0, 'Adicionais')],
+        [opcaoGogem('go-1', 'g-0', 400, 'ro-1')],
+      );
+    expect((await com(null)).gravou).toEqual([
+      { where: { id: 'go-1' }, data: { precoCentavosDelta: 0 } },
+    ]);
+    expect((await com(undefined)).gravou).toEqual([]);
+    expect((await com('a combinar')).gravou).toEqual([]);
+    expect((await com('')).gravou).toEqual([]);
+  });
+
+  it('"Preço segue o Regem" desligado: o preço do painel fica', async () => {
+    const r = await sincronizar(
+      [produtoRegem(0, 'Adicionais', [molho('ro-1', '5.00')])],
+      [link('g-0', 0, 'Adicionais')],
+      [opcaoGogem('go-1', 'g-0', 400, 'ro-1')],
+      { precoSegueRegem: 'false' },
+    );
+    expect(r).toEqual({ alterados: 0, gravou: [] });
+  });
+});
+
+/**
  * "Pode repetir" da etapa a cada ciclo (27/12/2026): o combo de 4 escolhas com 3 opções aparecia esgotado
  * porque o GoGeM não sabia que a etapa deixa repetir. A etapa casa pelo produto (id ou código) + o nome.
  */
