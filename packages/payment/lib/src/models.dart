@@ -98,6 +98,12 @@ class PaymentStage extends PaymentEvent {
   /// Desistindo da cobrança (o cliente cancelou, ou o tempo acabou). A resposta leva alguns
   /// segundos: a tela tira o QR e a maquininha já aqui, para ninguém pagar no meio.
   static const cancelando = 'cancelando';
+
+  /// A maquininha mostra a cobrança de OUTRO pedido: alguém precisa cancelar nela para a deste entrar.
+  static const maquininhaOcupada = 'maquininha_ocupada';
+
+  /// Este pagamento foi cancelado aqui, e o valor continua na tela da maquininha: falta cancelar lá.
+  static const canceleNaMaquininha = 'cancele_na_maquininha';
 }
 
 /// O que o provider suporta (a UI adapta as opções ao que existe).

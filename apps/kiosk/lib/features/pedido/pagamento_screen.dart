@@ -34,6 +34,7 @@ import '../../domain/payment/payment_provider.dart';
 import '../../printing/fila_impressao.dart';
 import '../../printing/printer_providers.dart';
 import '../../printing/recibo.dart';
+import 'maquininha_com_cobranca.dart';
 
 /// O pedido não passa no sistema da loja, e refazê-lo no totem daria no mesmo.
 const _soNoBalcao =
@@ -84,6 +85,10 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
   String? _senhaDaLoja;
   PixChallenge? _pixDesafio;
   bool _pointAtivo = false;
+
+  /// Há uma cobrança na tela da maquininha que só se cancela lá: a de outro pedido
+  /// ([PaymentStage.maquininhaOcupada]) ou a deste ([PaymentStage.canceleNaMaquininha]).
+  String? _etapaPoint;
   Timer? _pixTimer;
   int _pixSegundos = 300; // contagem regressiva do PIX (5 min)
   PedidoLocal? _pedidoAtual; // pedido em cobrança (write-ahead F10)
@@ -215,6 +220,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       _erroPagamento = null;
       _pixDesafio = null;
       _pointAtivo = false;
+      _etapaPoint = null;
       _confirmando = null;
     });
     // Venda em andamento: o retorno por inatividade espera (o cliente paga no celular ou
@@ -421,6 +427,10 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
   void _voltar() => context
       .go(ref.read(cartProvider).vazio ? '/catalogo' : '/identificacao');
 
+  bool _soNaMaquininha(String etapa) =>
+      etapa == PaymentStage.maquininhaOcupada ||
+      etapa == PaymentStage.canceleNaMaquininha;
+
   bool _desistindo(PaymentEvent e) =>
       e is PaymentStage && e.stage == PaymentStage.cancelando;
 
@@ -432,6 +442,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     setState(() {
       _pixDesafio = null;
       _pointAtivo = false;
+      _etapaPoint = null;
       _confirmando = 'CANCELANDO O PAGAMENTO…';
     });
   }
@@ -490,9 +501,14 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     final sub = point.events.listen((e) {
       if (!mounted) return;
       if (e is PointChallenge) {
-        setState(() => _pointAtivo = true);
+        setState(() {
+          _pointAtivo = true;
+          _etapaPoint = null;
+        });
       } else if (_desistindo(e)) {
         _mostrarCancelamento();
+      } else if (e is PaymentStage && _soNaMaquininha(e.stage)) {
+        setState(() => _etapaPoint = e.stage);
       }
     });
     PaymentResult res;
@@ -546,6 +562,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       _processando = false;
       _pixDesafio = null;
       _pointAtivo = false;
+      _etapaPoint = null;
       _confirmando = null;
       _erroPagamento = msg;
     });
@@ -621,6 +638,7 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
       setState(() {
         _pixDesafio = null;
         _pointAtivo = false;
+        _etapaPoint = null;
         _confirmando =
             fiscalAtivo ? 'EMITINDO O CUPOM FISCAL…' : 'CONFIRMANDO O PEDIDO…';
       });
@@ -978,6 +996,14 @@ class _PagamentoScreenState extends ConsumerState<PagamentoScreen> {
     // Mantém o cardápio vivo nesta tela: sem ninguém ouvindo, a mudança que acabou de chegar só
     // seria lida depois, e o carrinho passaria com o preço velho.
     ref.listen(menuProvider, (_, __) {});
+
+    if (_processando && _etapaPoint != null) {
+      return MaquininhaComCobranca(
+        totalCentavos: cart.totalCentavos,
+        deOutroPedido: _etapaPoint == PaymentStage.maquininhaOcupada,
+        onCancelar: _cancelarPoint,
+      );
+    }
 
     // Template GoGen: mesmo comportamento (só PIX e Cartão; no cartão o cliente
     // escolhe crédito/débito/vale na maquininha Mercado Pago Point), visual flame.

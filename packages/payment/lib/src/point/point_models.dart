@@ -7,6 +7,7 @@ class PointCharge {
     required this.status,
     required this.amountCents,
     this.tipo,
+    this.naMaquininha = false,
   });
 
   final String id;
@@ -17,6 +18,9 @@ class PointCharge {
 
   /// credit | debit.
   final String? tipo;
+
+  /// O cancelamento não pegou: o valor está na tela da maquininha, e só ela o tira de lá.
+  final bool naMaquininha;
 
   bool get aprovado => status == 'approved';
   bool get pendente => status == 'pending';

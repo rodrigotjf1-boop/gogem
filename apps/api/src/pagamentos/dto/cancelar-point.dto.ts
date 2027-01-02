@@ -12,4 +12,15 @@ export class CancelarPointDto {
   @IsOptional()
   @IsBoolean()
   aceitaAprovado?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'O totem espera a maquininha: se a cobrança já está na tela dela, a resposta é `pending` com ' +
+      '`naMaquininha`, e ele segue acompanhando até a pessoa cancelar lá (ou pagar). Sem isto, a ' +
+      'resposta é "cancelada", e a cobrança que ficou barra a do próximo cliente.',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  esperaMaquininha?: boolean;
 }

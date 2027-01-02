@@ -27,3 +27,9 @@ class PaymentCommunicationException extends PaymentException {
 class PaymentRefusedException extends PaymentException {
   const PaymentRefusedException(super.message, {super.code});
 }
+
+/// A maquininha ainda mostra outra cobrança, e só ela a tira da tela. Ninguém cobrou nada: dá para
+/// repetir até ela ficar livre.
+class MaquininhaOcupadaException extends PaymentRefusedException {
+  const MaquininhaOcupadaException(super.message, {super.code});
+}

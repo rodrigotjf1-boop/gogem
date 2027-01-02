@@ -565,11 +565,15 @@ class GogemApi {
   /// POST /pagamentos/point/:id/cancelar — cancela a cobrança. A resposta diz o que valeu:
   /// `approved` = o cliente passou o cartão antes. `aceitaAprovado` avisa o servidor de que este
   /// app sabe ouvir isso — os antigos ignoravam a resposta, e para eles o valor é devolvido.
-  Future<PointCharge> pointCancelar(String id) async {
+  /// Com [espera], a cobrança que já está na tela da maquininha volta `pending` + `naMaquininha`.
+  Future<PointCharge> pointCancelar(String id, {bool espera = false}) async {
     final res = await _client
         .post(Uri.parse('$baseUrl/pagamentos/point/$id/cancelar'),
             headers: {..._headers, 'Content-Type': 'application/json'},
-            body: jsonEncode({'aceitaAprovado': true}))
+            body: jsonEncode({
+              'aceitaAprovado': true,
+              if (espera) 'esperaMaquininha': true,
+            }))
         .timeout(const Duration(seconds: 20));
     if (res.statusCode != 200 && res.statusCode != 201) {
       throw GogemApiException(res.statusCode, res.body);
@@ -601,6 +605,7 @@ class GogemApi {
       status: '${m['status']}',
       amountCents: (m['amountCents'] as num?)?.toInt() ?? 0,
       tipo: m['tipo'] as String?,
+      naMaquininha: m['naMaquininha'] == true,
     );
   }
 }

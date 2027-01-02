@@ -12,17 +12,31 @@ import 'point_models.dart';
 /// rede: erro na consulta NÃO derruba — tenta de novo até o timeout. Em
 /// timeout/cancelamento, CANCELA a cobrança remota e ouve a resposta — nunca deixa
 /// pedido órfão nem trata como cancelado o que foi pago no último segundo.
+///
+/// O Mercado Pago não cancela de longe a cobrança que já está na tela da maquininha, e ela barra a
+/// do próximo cliente. Por isso o provider só diz "cancelado" quando ela saiu de lá (ou depois de
+/// [esperaDoCancelamento]), e a cobrança que encontra a maquininha ocupada espera por ela (ERR-098).
 class PointProvider implements PaymentProvider {
   PointProvider(
     this._gateway, {
     this.pollInterval = const Duration(seconds: 2),
     this.displayTimeout = const Duration(seconds: 120),
+    this.esperaDaOcupada = const Duration(seconds: 60),
+    this.pausaDaOcupada = const Duration(seconds: 4),
+    this.esperaDoCancelamento = const Duration(seconds: 90),
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
   final PointGateway _gateway;
   final Duration pollInterval;
   final Duration displayTimeout;
+
+  /// Com a maquininha mostrando outra cobrança: por quanto tempo, e de quanto em quanto, se tenta.
+  final Duration esperaDaOcupada;
+  final Duration pausaDaOcupada;
+
+  /// Quanto se espera a pessoa cancelar na maquininha antes de largar a cobrança.
+  final Duration esperaDoCancelamento;
   final DateTime Function() _clock;
 
   final StreamController<PaymentEvent> _events =
@@ -46,15 +60,10 @@ class PointProvider implements PaymentProvider {
   @override
   Future<PaymentResult> start(PaymentRequest req) async {
     _cancelado = false;
-    final PointCharge charge;
-    try {
-      charge = await _gateway.criar(req);
-    } on PaymentException {
-      rethrow; // já diz por quê
-    } catch (_) {
-      throw const PaymentCommunicationException(
-        'não foi possível acionar a maquininha',
-      );
+    final charge = await _criar(req);
+    if (charge == null) {
+      return _res(req, PaymentStatus.cancelled,
+          'Pagamento cancelado. Nada foi cobrado.');
     }
     _emit(PointChallenge(chargeId: charge.id));
     _emit(const PaymentStage('aguardando_maquininha'));
@@ -86,6 +95,29 @@ class PointProvider implements PaymentProvider {
         default:
           break; // pending → segue o polling
       }
+    }
+  }
+
+  /// Aciona a maquininha. Ocupada com outra cobrança, avisa a tela e tenta de novo até ela ficar
+  /// livre. Nulo = o cliente desistiu enquanto esperava (nada foi cobrado).
+  Future<PointCharge?> _criar(PaymentRequest req) async {
+    final inicio = _clock();
+    while (true) {
+      try {
+        return await _gateway.criar(req);
+      } on MaquininhaOcupadaException {
+        if (_cancelado) return null;
+        if (_clock().difference(inicio) >= esperaDaOcupada) rethrow;
+        _emit(const PaymentStage(PaymentStage.maquininhaOcupada));
+      } on PaymentException {
+        rethrow; // já diz por quê
+      } catch (_) {
+        throw const PaymentCommunicationException(
+          'não foi possível acionar a maquininha',
+        );
+      }
+      await Future<void>.delayed(pausaDaOcupada);
+      if (_cancelado) return null;
     }
   }
 
@@ -132,30 +164,61 @@ class PointProvider implements PaymentProvider {
   /// Sem resposta na consulta, cancela mesmo assim: o servidor não derruba o que foi
   /// pago (responde `approved`, ou devolve o valor sozinho). Parar aqui, como antes,
   /// deixava a maquininha pedindo o cartão de um pedido que o totem já largou.
+  ///
+  /// Com o valor já na tela da maquininha, a cobrança segue valendo enquanto a pessoa cancela lá
+  /// ([_esperarAMaquininha]).
   Future<PaymentResult> _abortar(
     PaymentRequest req,
     String chargeId,
     PaymentStatus status,
   ) async {
     _emit(const PaymentStage(PaymentStage.cancelando));
-    for (final pergunta in [_gateway.status, _gateway.cancelar]) {
-      try {
-        if ((await pergunta(chargeId)).aprovado) {
-          return _res(req, PaymentStatus.approved, 'Pagamento aprovado',
-              txn: chargeId);
-        }
-      } catch (_) {
-        // sem resposta: segue
+    final aprovado = _res(req, PaymentStatus.approved, 'Pagamento aprovado',
+        txn: chargeId);
+    final antes = await _resposta(_gateway.status(chargeId));
+    if (antes?.aprovado ?? false) return aprovado;
+    var fim = await _resposta(_gateway.cancelar(chargeId, espera: true));
+    if (fim != null && fim.pendente && fim.naMaquininha) {
+      _emit(const PaymentStage(PaymentStage.canceleNaMaquininha));
+      fim = await _esperarAMaquininha(chargeId);
+      if (fim != null && !fim.aprovado) {
+        return _res(req, status, '${_motivo(status)}. Nada foi cobrado.');
       }
+      // Ninguém cancelou nela: aqui o totem larga a cobrança, e o servidor devolve o que for pago.
+      fim ??= await _resposta(_gateway.cancelar(chargeId));
     }
-    return _res(req, status, _msgAborto(status));
+    if (fim?.aprovado ?? false) return aprovado;
+    return _res(
+        req,
+        status,
+        '${_motivo(status)}. '
+        'Se a maquininha ainda mostrar o valor, cancele nela também.');
   }
 
-  /// O Mercado Pago só cancela de longe enquanto a cobrança não chegou à maquininha: com o valor
-  /// na tela dela, quem cancela é a própria — e a cobrança aberta barra a do próximo cliente.
-  String _msgAborto(PaymentStatus status) =>
-      '${status == PaymentStatus.timeout ? 'Tempo do pagamento esgotado' : 'Pagamento cancelado'}. '
-      'Se a maquininha ainda mostrar o valor, cancele nela também.';
+  /// Acompanha a cobrança que ficou na tela da maquininha até ela ter um fim: cancelada lá — ou
+  /// paga, que também vale. Nulo = o tempo acabou e o valor continua lá.
+  Future<PointCharge?> _esperarAMaquininha(String chargeId) async {
+    final inicio = _clock();
+    while (_clock().difference(inicio) < esperaDoCancelamento) {
+      await Future<void>.delayed(pollInterval);
+      final atual = await _resposta(_gateway.status(chargeId));
+      if (atual != null && !atual.pendente) return atual;
+    }
+    return null;
+  }
+
+  /// A resposta do servidor, ou nulo quando ela não veio.
+  Future<PointCharge?> _resposta(Future<PointCharge> pergunta) async {
+    try {
+      return await pergunta;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _motivo(PaymentStatus status) => status == PaymentStatus.timeout
+      ? 'Tempo do pagamento esgotado'
+      : 'Pagamento cancelado';
 
   PaymentResult _res(
     PaymentRequest req,

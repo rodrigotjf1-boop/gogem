@@ -78,7 +78,10 @@ class HttpPointGateway implements PointGateway {
       // Nestes três o servidor escreve PARA O CLIENTE o que fazer (a maquininha está com outra
       // cobrança aberta, recusou, não respondeu). Os outros são avisos técnicos.
       final texto = e.mensagemDoServidor;
-      if (texto != null && const {409, 502, 503}.contains(e.status)) {
+      if (texto != null && e.status == 409) {
+        throw MaquininhaOcupadaException(texto, code: '409');
+      }
+      if (texto != null && const {502, 503}.contains(e.status)) {
         throw PaymentRefusedException(texto, code: '${e.status}');
       }
       rethrow;
@@ -89,7 +92,8 @@ class HttpPointGateway implements PointGateway {
   Future<PointCharge> status(String chargeId) => _api.pointStatus(chargeId);
 
   @override
-  Future<PointCharge> cancelar(String chargeId) => _api.pointCancelar(chargeId);
+  Future<PointCharge> cancelar(String chargeId, {bool espera = false}) =>
+      _api.pointCancelar(chargeId, espera: espera);
 }
 
 /// PointProvider (cartão na maquininha). A tela usa quando cartão vai pro Point.
